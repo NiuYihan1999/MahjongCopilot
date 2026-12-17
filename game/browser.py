@@ -117,6 +117,9 @@ class GameBrowser:
             user_data_dir=self._profile(attempt.folder),
             headless=False,
             no_viewport=True,
+            # Leave the address bar, sandbox and Playwright control pipe intact.
+            # The automation infobar otherwise takes a row from the game viewport.
+            ignore_default_args=["--enable-automation"],
             proxy=proxy_config,
             chromium_sandbox=True,
             args=args,

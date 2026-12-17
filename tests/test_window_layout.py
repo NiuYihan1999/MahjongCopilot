@@ -45,6 +45,8 @@ class WindowTest(TestCase):
                     opts = driver.launch_persistent_context.call_args.kwargs
                     self.assertTrue(opts["no_viewport"])
                     self.assertNotIn("viewport", opts)
+                    self.assertEqual(opts["ignore_default_args"], ["--enable-automation"])
+                    self.assertTrue(opts["chromium_sandbox"])
                     self.assertEqual("--start-maximized" in opts["args"], maximize)
                     self.assertEqual("--window-size=1280,720" in opts["args"], not maximize)
                     self.assertNotIn("--start-fullscreen", opts["args"])
