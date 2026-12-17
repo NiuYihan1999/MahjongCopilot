@@ -7,7 +7,7 @@
 本分支基于 [latorc/MahjongCopilot](https://github.com/latorc/MahjongCopilot) v0.6.0，从 v0.7.0 开始使用自己的 [GitHub Releases](https://github.com/NiuYihan1999/MahjongCopilot/releases)。
 
 1. 退出旧版。在发布页下载 `MahjongCopilot-windows-x64.zip`，全部解压到一个新的可写目录，例如 `D:\MahjongCopilot`。保留 `_internal` 等子目录。无需安装程序、Python、系统服务或管理员权限。
-2. 从旧目录复制自己的 `models` 文件夹和 `settings.json` 到新 EXE 旁。同一台电脑可按需复制 `browser_data`、`browser_data_edge`、`chrome_ext` 及兼容 Python 3.11 x64 的 `libriichi3p`。请保留旧版以便回退。不要用旧版的 EXE、`version` 或 `_internal` 覆盖新包。
+2. 从旧目录复制自己的 `models` 文件夹和 `settings.json` 到新 EXE 旁。同一台电脑可按需复制 `chrome_ext` 及兼容 Python 3.11 x64 的 `libriichi3p`。首次从原版迁移时，建议让新版自动创建浏览器配置目录，再登录游戏。请保留旧版以便回退。不要用旧版的 EXE、`version` 或 `_internal` 覆盖新包。
 3. 双击 `MahjongCopilot.exe`。使用本地模型时，请确认设置中的文件名与 `models` 中的文件一致。发行包包含程序运行环境和备用浏览器，模型权重、三麻扩展、在线账号及个人数据由使用者提供。
 
 **软件更新**　每次打开时会在后台检查本仓库的最新正式版，帮助图标会提示可用更新。可随时点 **帮助 → 检查更新**。点击 **下载更新** 后，程序在当前目录的 `.updates` 暂存文件，检查 GitHub 返回的大小和 SHA-256、压缩包路径及版本。结束对局后点击 **更新并重启** 并确认。下载过程中请保持程序开启，更新前预留压缩包和两份解压文件所需的空间。
@@ -18,12 +18,16 @@
 
 默认使用 **便携网页模式**。浏览器直接按系统网络设置或手动指定的上游代理访问游戏。应用通过自己打开的雀魂页面接收对局事件，无需启动本地代理或安装根证书。使用独立的 Edge 配置目录 `browser_data_edge`，也可使用包内 Chromium 的 `browser_data`。首次更换浏览器时可能需要登录和重新下载网页资源。
 
+**如果浏览器刚打开就退出**，请先关闭同一目录的其他程序实例。从 v0.7.1 起，软件在打开游戏页之前遇到浏览器启动失败，会按顺序尝试可用的浏览器，最后用独立的 `browser_data_recovery` 目录启动内置浏览器，不加载扩展，不删除原有数据。状态栏显示 `Edge`、`Chrome Test` 或 `Chrome Test*`，星号代表备用目录。日志中的 `Browser attempt`、`Browser failed`、`Browser ready` 记录本次选用的浏览器和启动情况。需要手动排查时，完全退出后把对应目录改名备份，再启动验证。正常工作的目录无需改动。
+
+**MITM 服务端口** 在设置中可直接编辑，默认 10999，范围 1000–65535。保存后重启，旧代理模式将使用新端口。便携网页模式会保存端口号，但不会启动本地代理或占用该端口。
+
 在 **设置 → 游戏下载** 修改选项，保存后重启程序。
 
 | 选项 | 行为 |
 | --- | --- |
 | 便携网页模式 | 默认开启。关闭后进入旧代理模式，仅兼容已有受信任证书的配置。原 Windows 客户端代理功能仅在旧模式下可选。 |
-| 优先使用 Edge | 优先使用系统 Edge。启用扩展或 Edge 启动失败时，使用随软件提供的浏览器。取消勾选即可固定使用内置浏览器。 |
+| 优先使用 Edge | 优先使用系统 Edge。启用扩展且存在扩展清单，或 Edge 启动失败时，使用随软件提供的 Chrome for Testing。取消勾选即可固定使用内置浏览器。 |
 | 静态资源直连、流式转发 | 仅适用于旧代理模式。指定的静态资源域名可跳过本地代理，配置的上游代理仍然保留。 |
 | 记录慢请求和下载错误 | 在日志中搜索 `Slow download`、`HTTP error` 或 `Network failure`，慢请求阈值为 2 秒。 |
 

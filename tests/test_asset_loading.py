@@ -42,7 +42,7 @@ class AssetLoadingTest(unittest.TestCase):
 
     def test_edge_keeps_validation_and_uses_own_profile(self):
         browser = GameBrowser(1280, 720, direct_assets=True)
-        browser._launch_context(self.launcher, LOCAL, False)
+        browser._launch_context(self.launcher, LOCAL, next(browser._launch_plan(False)))
         config = self.launcher.launch_persistent_context.call_args.kwargs
         self.assertEqual(config["channel"], "msedge")
         self.assertEqual(config["user_data_dir"], self.root / Folder.EDGE_DATA)
@@ -56,8 +56,14 @@ class AssetLoadingTest(unittest.TestCase):
 
     def test_missing_edge_falls_back_without_changing_proxy(self):
         browser = GameBrowser(960, 540, direct_assets=True)
-        self.launcher.launch_persistent_context.side_effect = [PlaywrightError("missing"), "ok"]
-        self.assertEqual(browser._launch_context(self.launcher, LOCAL, False), "ok")
+        page = Mock(url="about:blank")
+        page.is_closed.return_value = False
+        self.launcher.launch_persistent_context.side_effect = [PlaywrightError("missing"), Mock(pages=[page])]
+        with patch("game.browser.sync_playwright") as driver, patch.object(browser, "_run_page") as opened:
+            driver.return_value.__enter__.return_value.chromium = self.launcher
+            browser._run_browser_and_action_queue("about:blank", LOCAL)
+        opened.assert_called_once()
+        self.assertEqual(driver.call_count, 2)
         first, second = self.launcher.launch_persistent_context.call_args_list
         self.assertNotIn("channel", second.kwargs)
         self.assertEqual(second.kwargs["user_data_dir"], self.root / Folder.BROWSER_DATA)
@@ -67,7 +73,9 @@ class AssetLoadingTest(unittest.TestCase):
     def test_extensions_keep_chromium(self):
         extension = self.root / Folder.CHROME_EXT / "example"
         extension.mkdir(parents=True)
-        GameBrowser(960, 540)._launch_context(self.launcher, LOCAL, True)
+        (extension / "manifest.json").write_text("{}")
+        browser = GameBrowser(960, 540)
+        browser._launch_context(self.launcher, LOCAL, next(browser._launch_plan(True)))
         config = self.launcher.launch_persistent_context.call_args.kwargs
         self.assertNotIn("channel", config)
         self.assertIn(f"--load-extension={extension.resolve()}", config["args"])
@@ -77,7 +85,7 @@ class AssetLoadingTest(unittest.TestCase):
         settings = Settings()
         settings.upstream_proxy = UPSTREAM
         browser = GameBrowser(1280, 720, direct_assets=settings.direct_assets)
-        browser._launch_context(self.launcher, LOCAL, False)
+        browser._launch_context(self.launcher, LOCAL, next(browser._launch_plan(False)))
         config = self.launcher.launch_persistent_context.call_args.kwargs
         self.assertEqual(config["proxy"], {"server": LOCAL})
         server = MitmController()

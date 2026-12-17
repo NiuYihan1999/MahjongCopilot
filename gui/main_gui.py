@@ -291,7 +291,12 @@ class MainGUI(tk.Tk):
     def _update_gui_info_inner(self):
         """ Update GUI widgets status with latest info from bot manager"""
         # start browser button state
-        if not self.bot_manager.browser.is_running():
+        browser = self.bot_manager.browser
+        if not browser.is_running():
+            if browser.launch_error:
+                details, browser.launch_error = browser.launch_error, None
+                messagebox.showerror(self.st.lan().START_BROWSER,
+                                     self.st.lan().BROWSER_FAILED + "\n\n" + details, parent=self)
             if self.bot_manager.get_game_client_type() == GameClientType.PROXY:
                 self.btn_start_browser.config(state=tk.DISABLED)    # disable when proxy client running
             else:
@@ -386,7 +391,7 @@ class MainGUI(tk.Tk):
         if client_type == GameClientType.PLAYWRIGHT:
             fps_disp = min(999, self.bot_manager.browser.fps_counter.fps)
             fps_str = f"({fps_disp:3.0f})"
-            status_str = self.st.lan().BROWSER+fps_str
+            status_str = (browser.active_engine or self.st.lan().BROWSER) + fps_str
             if self.bot_manager.browser.is_running():
                 icon = self.icon_green
             else:

@@ -109,7 +109,7 @@ class PageEventsTest(unittest.TestCase):
         browser = GameBrowser(960, 540, portable_browser=True, direct_assets=True)
         with patch("game.browser.sys", SimpleNamespace(platform="win32")), patch("common.utils.sub_folder"):
             for upstream in [None, UPSTREAM]:
-                browser._launch_context(launcher, upstream, False)
+                browser._launch_context(launcher, upstream, next(browser._launch_plan(False)))
                 config = launcher.launch_persistent_context.call_args.kwargs
                 self.assertEqual(config["channel"], "msedge")
                 self.assertEqual(config["proxy"], {"server": upstream} if upstream else None)
@@ -154,6 +154,15 @@ class ManagerRoutingTest(unittest.TestCase):
             self.assertIsNone(manager.game_exception)
         self.controller.assert_not_called()
         self.injector.assert_not_called()
+
+    def test_legacy_uses_custom_saved_port(self):
+        self.settings.portable_browser = False
+        self.settings.enable_proxinject = False
+        self.settings.mitm_port = 18765
+        manager = self.module.BotManager(self.settings)
+        manager._create_mitm_and_proxinject()
+        self.controller.return_value.start.assert_called_once_with(18765, "http", None)
+        self.injector.return_value.start.assert_not_called()
 
     def test_legacy_requires_preexisting_trust(self):
         self.settings.portable_browser = False

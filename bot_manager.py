@@ -145,6 +145,7 @@ class BotManager:
             if not proxy:
                 LOGGER.warning("Game proxy is not ready. Retry after startup.")
                 return
+        self.browser.prefer_edge = self.st.prefer_edge
         self.browser.start(ms_url, proxy, self.st.browser_width, self.st.browser_height, self.st.enable_chrome_ext)
     
     def is_browser_zoom_off(self):

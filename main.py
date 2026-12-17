@@ -66,6 +66,44 @@ def _self_test(root):
             assert page.title() == "Portable"
         finally:
             browser.close()
+    _test_browser_profiles(root)
+
+
+def _test_browser_profiles(root):
+    """Exercise the actual headed, threaded path, always on disposable profiles."""
+    import time
+    from tempfile import TemporaryDirectory
+    from common.utils import Folder
+    from game.browser import GameBrowser
+
+    class TestBrowser(GameBrowser):
+        def _profile(self, folder):
+            if scenario == "recovery" and folder == Folder.BROWSER_DATA:
+                raise PermissionError("test unavailable profile")
+            return Path(temp_root) / folder
+
+    with TemporaryDirectory(dir=root / "temp", ignore_cleanup_errors=True) as temp_root:
+        results = []
+        for scenario in ("preferred", "bundled", "recovery"):
+            browser = TestBrowser(1920, 1080, portable_browser=True,
+                                  prefer_edge=(scenario == "preferred"))
+            browser.start("data:text/html,<title>Portable</title>")
+            try:
+                deadline = time.monotonic() + 50
+                while browser.is_running() and time.monotonic() < deadline:
+                    if browser._page_title == "Portable":
+                        break
+                    time.sleep(0.05)
+                if browser._page_title != "Portable":
+                    raise RuntimeError(f"{scenario}: {browser.launch_error or 'Browser did not start'}")
+                if scenario == "bundled" and browser.active_engine != "Chrome Test":
+                    raise RuntimeError("Failed to start the primary packaged browser")
+                if scenario == "recovery" and browser.active_engine != "Chrome Test*":
+                    raise RuntimeError("Did not recover from a profile error")
+                results.append(f"{scenario}={browser.active_engine}")
+            finally:
+                browser.stop(join_thread=True)
+        (root / "self-test-browser.log").write_text(", ".join(results), encoding="utf-8")
 
 
 def main():

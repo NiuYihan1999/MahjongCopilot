@@ -43,6 +43,7 @@ class Folder:
     """ Folder name consts"""
     MODEL = "models"
     BROWSER_DATA = "browser_data"
+    RECOVERY_DATA = "browser_data_recovery"
     EDGE_DATA = "browser_data_edge"
     RES = 'resources'
     LOG = 'log'

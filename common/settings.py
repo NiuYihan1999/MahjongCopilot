@@ -125,12 +125,9 @@ class Settings:
         """ return True if given language code is valid"""
         return (lan_code in LAN_OPTIONS)
     
-    def valid_mitm_port(self, port:int):
-        """ return true if port number if valid"""
-        if 1000 <= port <= 65535:
-            return True
-        else:
-            return False
+    def valid_mitm_port(self, port:object) -> bool:
+        """Accept only integer port numbers in the supported range."""
+        return isinstance(port, int) and 1000 <= port <= 65535
     
     def valid_bool(self, value):
         """ return true if value is bool"""

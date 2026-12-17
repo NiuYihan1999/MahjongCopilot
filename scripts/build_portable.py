@@ -98,6 +98,8 @@ def test_and_archive(app, stage):
             print(diagnostic.read_text(encoding="utf-8"), file=sys.stderr)
         raise
 
+    print("Headed browser checks:", (app / "self-test-browser.log").read_text(encoding="utf-8"))
+
     archive = stage / ARCHIVE
     with ZipFile(archive, "x", ZIP_DEFLATED, compresslevel=6) as package:
         for relative in files:

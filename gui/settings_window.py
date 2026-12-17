@@ -83,7 +83,7 @@ class SettingsWindow(tk.Toplevel):
         cur_row += 1
         _label = ttk.Label(main_frame, text=self.st.lan().MITM_PORT)
         _label.grid(row=cur_row, column=0, **args_label)
-        # add_hover_text(_label, "Need restart")
+        add_hover_text(_label, self.st.lan().MITM_PORT_HINT)
         self.mitm_port_var = tk.StringVar(value=self.st.mitm_port)
         number_entry = ttk.Entry(main_frame, textvariable=self.mitm_port_var, width=std_wid)
         number_entry.grid(row=cur_row, column=1, **args_entry)
@@ -271,7 +271,6 @@ class SettingsWindow(tk.Toplevel):
         def show_proxy_options():
             state = tk.DISABLED if self.download_vars["portable_browser"].get() else tk.NORMAL
             check_proxy_inject.configure(state=state)
-            number_entry.configure(state=state)
             for key in ("mitm_passthrough_cdn", "stream_http"):
                 menu.entryconfigure(list(self.download_vars).index(key), state=state)
 
@@ -291,9 +290,13 @@ class SettingsWindow(tk.Toplevel):
         ms_url_new = self.ms_url_var.get()
         
         # mitm & proxy inject
-        mitm_port_new = int(self.mitm_port_var.get())
-        if not self.st.valid_mitm_port(mitm_port_new):
-            messagebox.showerror("⚠", self.st.lan().MITM_PORT_ERROR_PROMPT)
+        port_text = self.mitm_port_var.get().strip()
+        try:
+            mitm_port_new = int(port_text)
+        except ValueError:
+            mitm_port_new = None
+        if not port_text.isdecimal() or not self.st.valid_mitm_port(mitm_port_new):
+            messagebox.showerror("⚠", self.st.lan().MITM_PORT_ERROR_PROMPT, parent=self)
             return
         upstream_proxy_new = self.upstream_proxy_var.get().strip()
         proxy_inject_new = self.proxy_inject_var.get()

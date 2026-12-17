@@ -5,13 +5,16 @@ import threading
 import queue
 import sys
 
+from contextlib import ExitStack
 from io import BytesIO
+from pathlib import Path
 from playwright._impl._errors import TargetClosedError
 from playwright.sync_api import sync_playwright, BrowserContext, Page, Error as PlaywrightError
 from common import utils
 from common.utils import Folder, FPSCounter, list_children
 from common.log_helper import LOGGER
 from game.browser_events import attach_game_events
+from game.browser_launch import Launch, candidates, failure_detail
 from game.download_diagnostics import attach_download_diagnostics
 
 # Cache limits in bytes. Use independent profiles to avoid migrating an older
@@ -35,6 +38,8 @@ class GameBrowser:
         self._action_queue = queue.Queue()       # thread safe queue for actions
         self._stop_event = threading.Event()    # set this event to stop processing actions
         self._browser_thread = None
+        self.launch_error = None
+        self.active_engine = None
 
         self.init_vars()
 
@@ -74,6 +79,7 @@ class GameBrowser:
         if height is not None:
             self.height = height
         self._clear_action_queue()
+        self.launch_error = None
         self._stop_event.clear()
         self._browser_thread = threading.Thread(
             target=self._run_browser_and_action_queue,
@@ -83,86 +89,122 @@ class GameBrowser:
         self._browser_thread.start()
 
 
-    def _launch_context(self, chromium, proxy, enable_chrome_ext):
-        """Use the same network policy and viewport for both browser engines."""
+    def _launch_plan(self, enable_chrome_ext):
+        extensions = ()
+        if enable_chrome_ext:
+            folders = list_children(utils.sub_folder(Folder.CHROME_EXT), True, False, True)
+            extensions = tuple(path for path in folders if (Path(path) / "manifest.json").is_file())
+        return candidates(self.prefer_edge and sys.platform == "win32", extensions)
+
+    def _profile(self, folder):
+        return utils.sub_folder(folder)
+
+    def _launch_context(self, chromium, proxy, attempt: Launch):
+        """Launch one engine. Preserve the same proxy and TLS policy on every attempt."""
         proxy_config = {"server": proxy} if proxy else None
         if proxy_config and self.direct_assets:
             proxy_config["bypass"] = ",".join(utils.ASSET_HOSTS)
-
-        args = ["--noerrdialogs", *_CACHE_ARGS]
-        if enable_chrome_ext:
-            extensions = list_children(utils.sub_folder(Folder.CHROME_EXT), True, False, True)
-            if extensions:
-                paths = ",".join(extensions)
-                args.extend(["--disable-extensions-except=" + paths, "--load-extension=" + paths])
-
-        options = dict(
+        args = [] if attempt.recovery else ["--noerrdialogs", *_CACHE_ARGS]
+        if attempt.extensions:
+            paths = ",".join(attempt.extensions)
+            args.extend(["--disable-extensions-except=" + paths, "--load-extension=" + paths])
+        channel = {"channel": "msedge"} if attempt.engine == "Edge" else {}
+        return chromium.launch_persistent_context(
+            user_data_dir=self._profile(attempt.folder),
             headless=False,
             viewport={"width": self.width, "height": self.height},
             proxy=proxy_config,
-            ignore_default_args=["--enable-automation"],
             chromium_sandbox=True,
             args=args,
+            timeout=15000,
+            **channel,
         )
-        LOGGER.info("Browser viewport=%dx%d direct_assets=%s diagnostics=%s",
-                    self.width, self.height, bool(proxy_config and "bypass" in proxy_config),
-                    self.download_diagnostics)
-        # Use the bundled engine for unpacked extensions. Only retry browser
-        # startup, never retry a failed HTTPS navigation with weaker settings.
-        if self.prefer_edge and sys.platform == "win32" and not enable_chrome_ext:
-            try:
-                context = chromium.launch_persistent_context(
-                    user_data_dir=utils.sub_folder(Folder.EDGE_DATA), channel="msedge", **options)
-            except PlaywrightError as exc:
-                LOGGER.warning("Edge launch failed (%s), falling back to Chromium", type(exc).__name__)
-            else:
-                LOGGER.info("Started Microsoft Edge")
-                return context
-        context = chromium.launch_persistent_context(
-            user_data_dir=utils.sub_folder(Folder.BROWSER_DATA), **options)
-        LOGGER.info("Started bundled Chromium")
-        return context
 
     def get_message(self):
         """Read one portable event. None signals a closed browser session."""
         return self._messages.get_nowait()
 
+    def _close_context(self):
+        try:
+            self.context.close()
+        except TargetClosedError:
+            pass
+        except Exception as exc:
+            LOGGER.warning("Closing browser context: %s", failure_detail(exc))
+
     def _run_browser_and_action_queue(self, url:str, proxy:str, enable_chrome_ext:bool=False):
-        """Run browser and keep processing the action queue (blocking)."""
-        with sync_playwright() as playwright:
-            try:
-                self.context = self._launch_context(playwright.chromium, proxy, enable_chrome_ext)
-                pages = self.context.pages
-                self.page = pages[0] if pages and pages[0].url == "about:blank" else self.context.new_page()
-                if self._messages is not None:
-                    attach_game_events(self.page, self._messages)
-                if self.download_diagnostics:
-                    attach_download_diagnostics(self.page, LOGGER)
-                self._run_page(url)
-            except TargetClosedError:
-                pass  # The user closed the browser.
-            except (PlaywrightError, OSError) as exc:
-                LOGGER.error("Browser failed (%s)", type(exc).__name__)
-            finally:
-                self._page_title = None
-                # Callbacks retain only the old queue. Drop any backlog and let
-                # the bot reset its state before it sees the next page's events.
-                if self._messages is not None:
-                    self._messages = queue.SimpleQueue()
-                    self._messages.put(None)
+        """Use a fresh driver for each launch. Never replay an active session."""
+        self.launch_error = None
+        try:
+            LOGGER.info("Browser viewport=%dx%d prefer_edge=%s extensions_enabled=%s "
+                        "portable=%s proxy=%s diagnostics=%s",
+                        self.width, self.height, self.prefer_edge, enable_chrome_ext,
+                        self._messages is not None, bool(proxy), self.download_diagnostics)
+            failures = []
+            for attempt in self._launch_plan(enable_chrome_ext):
+                if self._stop_event.is_set():
+                    return
+                stage = "driver"
+                self.active_engine = ("Edge" if attempt.engine == "Edge" else
+                                      "Chrome Test" if not attempt.recovery else "Chrome Test*")
+                LOGGER.info("Browser attempt engine=%s profile=%s extensions=%d recovery=%s",
+                            attempt.engine, attempt.folder, len(attempt.extensions), attempt.recovery)
                 try:
-                    if self.context:
-                        self.context.close()
-                except TargetClosedError:
-                    pass
-                except PlaywrightError as exc:
-                    LOGGER.error("Error closing browser (%s)", type(exc).__name__)
-                self._clear_action_queue()
-                self.init_vars()
+                    with ExitStack() as session:
+                        playwright = session.enter_context(sync_playwright())
+                        stage = "launch"
+                        self.context = self._launch_context(playwright.chromium, proxy, attempt)
+                        session.callback(self._close_context)
+                        stage = "new-page"
+                        pages = self.context.pages
+                        self.page = next((page for page in pages
+                                          if not page.is_closed() and page.url == "about:blank"), None)
+                        if self.page is None:
+                            self.page = self.context.new_page()
+                        # A window may appear and exit before its first page is usable.
+                        self.page.evaluate("() => document.readyState")
+                        if self._stop_event.is_set():
+                            return
+                        if self._messages is not None:
+                            attach_game_events(self.page, self._messages)
+                        if self.download_diagnostics:
+                            attach_download_diagnostics(self.page, LOGGER)
+                        LOGGER.info("Browser ready engine=%s profile=%s", attempt.engine, attempt.folder)
+                        stage = "running"
+                        self._run_page(url)
+                        LOGGER.info("Browser window closed engine=%s", attempt.engine)
+                    return
+                except Exception as exc:
+                    if self._stop_event.is_set():
+                        return
+                    if stage == "running" and isinstance(exc, TargetClosedError):
+                        LOGGER.info("Browser window closed engine=%s", attempt.engine)
+                        return
+                    detail = f"{attempt.engine} {stage} · {failure_detail(exc)}"
+                    LOGGER.warning("Browser failed profile=%s %s", attempt.folder, detail)
+                    failures.append(detail)
+                    if stage == "running":
+                        break
+                finally:
+                    self.init_vars()
+            if not self._stop_event.is_set():
+                self.launch_error = "\n".join(failures)
+                LOGGER.error("No usable browser session after %d attempt(s)", len(failures))
+        except Exception as exc:
+            self.launch_error = failure_detail(exc)
+            LOGGER.error("Browser setup failed: %s", self.launch_error)
+        finally:
+            self.active_engine = None
+            if self._messages is not None:
+                self._messages = queue.SimpleQueue()
+                self._messages.put(None)
+            self._clear_action_queue()
 
     def _run_page(self, url):
         try:
             self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        except TargetClosedError:
+            raise
         except PlaywrightError as exc:
             LOGGER.warning("Page navigation failed (%s). Check your network and certificate.",
                            type(exc).__name__)
