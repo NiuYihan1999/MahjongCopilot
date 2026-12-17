@@ -27,10 +27,23 @@ MAJSOUL_DOMAINS = [
     "yo-star.com"       # English
 ]
 
+# Exact hosts only. Game gateways (route-*, gateway-*, contest-gate-*) and
+# unrelated sites on shared CDNs must not inherit a wildcard exception.
+ASSET_HOSTS = (
+    "game.maj-soul.com",
+    "static.maj-soul.com",
+    "game.majsoul.com",
+    "static.majsoul.com",
+    "game.mahjongsoul.com",
+    "static.mahjongsoul.com",
+    "mahjongsoul.game.yo-star.com",
+)
+
 class Folder:
     """ Folder name consts"""
     MODEL = "models"
     BROWSER_DATA = "browser_data"
+    EDGE_DATA = "browser_data_edge"
     RES = 'resources'
     LOG = 'log'
     MITM_CONF = 'mitm_config'

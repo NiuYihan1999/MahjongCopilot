@@ -24,6 +24,10 @@ class Settings:
         self.browser_height:int = self._get_value("browser_height", 720, lambda x: 0 < x < 19999)
         self.ms_url:str = self._get_value("ms_url", "https://game.maj-soul.com/1/",self.valid_url)
         self.enable_chrome_ext:bool = self._get_value("enable_chrome_ext", False, self.valid_bool)
+        self.prefer_edge:bool = self._get_value("prefer_edge", True, self.valid_bool)
+        self.mitm_passthrough_cdn:bool = self._get_value("mitm_passthrough_cdn", True, self.valid_bool)
+        self.stream_http:bool = self._get_value("stream_http", True, self.valid_bool)
+        self.download_diagnostics:bool = self._get_value("download_diagnostics", True, self.valid_bool)
         self.mitm_port:int = self._get_value("mitm_port", 10999, self.valid_mitm_port)
         self.upstream_proxy:str = self._get_value("upstream_proxy","")  # mitm upstream proxy server e.g. http://ip:port
         self.enable_proxinject:bool = self._get_value("enable_proxinject", False, self.valid_bool)
@@ -84,12 +88,15 @@ class Settings:
         # save all non-private variables (not starting with "_") into dict
         settings_to_save = {key: value for key, value in self.__dict__.items()
                             if not key.startswith('_') and not callable(value)}
-        with open(self._json_file, 'w', encoding='utf-8') as file:
+        with open(utils.sub_file(".", self._json_file), 'w', encoding='utf-8') as file:
             json.dump(settings_to_save, file, indent=4, separators=(', ', ': '))
     
     def _get_value(self, key:str, default_value:any, validator:Callable[[any],bool]=None) -> any:
         """ Get value from settings dictionary, or return default_value if error"""
         try:
+            # Older settings files will not contain the new options.
+            if key not in self._settings_dict:
+                return default_value
             value = self._settings_dict[key]
             if not validator:
                 return value
@@ -103,6 +110,11 @@ class Settings:
             LOGGER.warning("setting '%s' use default value '%s' due to error: %s", key, default_value,e)
             return default_value
     
+    @property
+    def direct_assets(self) -> bool:
+        """Never bypass an upstream proxy chosen in the application."""
+        return self.mitm_passthrough_cdn and not self.upstream_proxy
+
     def lan(self) -> LanStr:
         """ return the LanString instance"""
         return LAN_OPTIONS[self.language]

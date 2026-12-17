@@ -253,6 +253,22 @@ class SettingsWindow(tk.Toplevel):
         cancel_button.pack(side=tk.LEFT, padx=20, pady=20)
         save_button = ttk.Button(button_frame, text=self.st.lan().SAVE, command=self._on_save)
         save_button.pack(side=tk.RIGHT, padx=20, pady=20)
+
+        lan = self.st.lan()
+        downloads = ttk.Menubutton(button_frame, text=lan.DOWNLOAD_SETTINGS, direction="above")
+        menu = tk.Menu(downloads, tearoff=False)
+        self.download_vars = {}
+        for name, label in (
+            ("prefer_edge", lan.PREFER_EDGE),
+            ("mitm_passthrough_cdn", lan.PASSTHROUGH_CDN),
+            ("stream_http", lan.STREAM_HTTP),
+            ("download_diagnostics", lan.DOWNLOAD_DIAGNOSTICS),
+        ):
+            variable = tk.BooleanVar(self, value=getattr(self.st, name))
+            self.download_vars[name] = variable
+            menu.add_checkbutton(label=label, variable=variable)
+        downloads.configure(menu=menu)
+        downloads.pack(pady=20)
         
         
     def _on_save(self):
@@ -269,7 +285,7 @@ class SettingsWindow(tk.Toplevel):
         if not self.st.valid_mitm_port(mitm_port_new):
             messagebox.showerror("⚠", self.st.lan().MITM_PORT_ERROR_PROMPT)
             return
-        upstream_proxy_new = self.upstream_proxy_var.get()
+        upstream_proxy_new = self.upstream_proxy_var.get().strip()
         proxy_inject_new = self.proxy_inject_var.get()
         if upstream_proxy_new != self.st.upstream_proxy or mitm_port_new != self.st.mitm_port or proxy_inject_new != self.st.enable_proxinject:
             self.mitm_proxinject_updated = True
@@ -327,6 +343,10 @@ class SettingsWindow(tk.Toplevel):
         self.st.browser_height = height_new
         self.st.ms_url = ms_url_new
         self.st.enable_chrome_ext = self.enable_extension_var.get()
+        for name, variable in self.download_vars.items():
+            if variable.get() != getattr(self.st, name):
+                setattr(self.st, name, variable.get())
+                self.mitm_proxinject_updated = True
         self.st.mitm_port = mitm_port_new
         self.st.upstream_proxy = upstream_proxy_new
         self.st.language = language_new

@@ -38,9 +38,16 @@ class BotManager:
         self.game_state:GameState = None
 
         self.liqi_parser = liqi.LiqiProto()
-        self.mitm_server:mitm.MitmController = mitm.MitmController()      # no domain restrictions for now
+        self.mitm_server = mitm.MitmController(
+            passthrough_cdn=self.st.mitm_passthrough_cdn, stream_http=self.st.stream_http
+        )
         self.proxy_injector = proxinject.ProxyInjector()
-        self.browser = GameBrowser(self.st.browser_width, self.st.browser_height)
+        self.browser = GameBrowser(
+            self.st.browser_width, self.st.browser_height,
+            prefer_edge=self.st.prefer_edge,
+            direct_assets=self.st.direct_assets,
+            download_diagnostics=self.st.download_diagnostics,
+        )
         self.automation = Automation(self.browser, self.st)
         self.bot:Bot = None
 
@@ -126,6 +133,9 @@ class BotManager:
         """ Start the browser thread, open browser window """
         ms_url = self.st.ms_url
         proxy = self.mitm_server.proxy_str
+        if not proxy:
+            LOGGER.warning("Game proxy is not ready. Retry after startup.")
+            return
         self.browser.start(ms_url, proxy, self.st.browser_width, self.st.browser_height, self.st.enable_chrome_ext)
     
     def is_browser_zoom_off(self):

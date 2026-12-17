@@ -3,6 +3,7 @@ import threading
 import asyncio
 import queue
 import json
+import re
 from dataclasses import dataclass
 from urllib.parse import urlparse, parse_qs
 from mitmproxy.http import HTTPFlow
@@ -29,7 +30,7 @@ class WSMessage:
 class WSDataInterceptor:
     """ mitm websocket addon that intercepts data"""
 
-    def __init__(self, allowed_domains:list=None):
+    def __init__(self, allowed_domains:list=None, *, stream_http:bool=True):
         """ pass flow_message_dict for storing intercepted flow data
         params:
             allowed_domains: list of allowed domains to intercept. websocket connection for other websites will be killed"""
@@ -40,6 +41,15 @@ class WSDataInterceptor:
         self.message_queue = queue.Queue()      
         """Queue for unretrieved messages
         each element is: WSMessage"""
+        self.stream_http = stream_http
+
+    def responseheaders(self, flow: HTTPFlow):
+        """Deliver downloads as they arrive. Leave upgrades and tunnels alone."""
+        response = flow.response
+        if (self.stream_http and response is not None
+                and flow.request.method not in ("HEAD", "CONNECT")
+                and response.status_code >= 200 and response.status_code not in (204, 304)):
+            response.stream = True
         
     def allow_url(self, url:str) -> bool:
         """ return true if url is allowed"""
@@ -98,7 +108,8 @@ class MitmController:
     """ Controlling mitm proxy server interactions and managing threads
     mitm proxy server intercepts data to/from the game server"""
     
-    def __init__(self, allowed_domains:list=None) -> None:
+    def __init__(self, allowed_domains:list=None, *, passthrough_cdn:bool=True,
+                 stream_http:bool=True) -> None:
         """
         params:
             proxy_port(int): proxy server port to open
@@ -114,7 +125,8 @@ class MitmController:
         self.upstream_proxy = None
         self.proxy_str:str = None
         
-        self.ws_data_addon = WSDataInterceptor(allowed_domains)
+        self.passthrough_cdn = passthrough_cdn
+        self.ws_data_addon = WSDataInterceptor(allowed_domains, stream_http=stream_http)
         
     def start(self, port:int, mode=HTTP, upstream_proxy:str=None):
         """ Start mitm server thread
@@ -124,6 +136,8 @@ class MitmController:
         self.proxy_port = port
         self.upstream_proxy = upstream_proxy
         self.mode = mode
+        # Publish the endpoint before auto-launch can read it from another thread.
+        self.proxy_str = f"{mode}://127.0.0.1:{port}"
         # Start thread
         self.mitm_thread = threading.Thread(
             name="MitmThread",
@@ -136,52 +150,44 @@ class MitmController:
         """Thread target: this runs the event loop for the async part."""
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        loop.run_until_complete(self._run_mitm_async())
+        try:
+            loop.run_until_complete(self._run_mitm_async())
+        finally:
+            self.proxy_str = None
+            loop.close()
 
     
+    def _proxy_options(self):
+        """Tunnel HTTPS asset traffic through any explicit upstream without decrypting it."""
+        if self.mode not in (HTTP, SOCKS5):
+            raise ValueError(f"Unsupported mitm mode: {self.mode}")
+        opts = options.Options(listen_port=self.proxy_port, confdir=str(self.mitm_config_folder))
+        if self.mode == SOCKS5:
+            opts.mode = [SOCKS5]
+        elif self.upstream_proxy:
+            opts.mode = [f"upstream:{self.upstream_proxy}"]
+        if self.passthrough_cdn:
+            opts.ignore_hosts = [rf"^{re.escape(host)}(?::\d+)?$" for host in utils.ASSET_HOSTS]
+        return opts
+
     async def _run_mitm_async(self):
         """ async run mitm proxy server"""
-        ip_port = f"127.0.0.1:{self.proxy_port}"
-        up_log_str = ""
-        if self.mode==HTTP:
-            if self.upstream_proxy:
-                opts = options.Options(
-                    listen_port=self.proxy_port,
-                    confdir=str(self.mitm_config_folder),
-                    mode=[f"upstream:{self.upstream_proxy}"],
-                )
-                up_log_str = f" (upstream_proxy={self.upstream_proxy})"
-            else:
-                opts = options.Options(
-                    listen_port=self.proxy_port,
-                    confdir=str(self.mitm_config_folder),
-                )
-            self.proxy_str = f"{HTTP}://{ip_port}"
-        elif self.mode==SOCKS5:
-            opts = options.Options(
-                listen_port=self.proxy_port,
-                confdir=str(self.mitm_config_folder),
-                mode=[SOCKS5],
-            )
-            self.proxy_str = f"{SOCKS5}://{ip_port}"           
-        else:
-            raise ValueError(f"Unsupported mitm mode: {self.mode}")
-            
+        opts = self._proxy_options()
         self.dump_master = DumpMaster(
             opts,
             with_termlog=False,
             with_dumper=False,
         )
         try:
-            LOGGER.info("Starting mitm server%s, proxy=%s", up_log_str, self.proxy_str)
+            LOGGER.info("Starting mitm server, proxy=%s upstream=%s passthrough=%s stream_http=%s",
+                        self.proxy_str, self.mode == HTTP and bool(self.upstream_proxy),
+                        self.passthrough_cdn, self.ws_data_addon.stream_http)
             self.dump_master.addons.add(self.ws_data_addon)
             await self.dump_master.run()
         except Exception as e:
             LOGGER.error("Exception in starting MITM server: %s", e, exc_info=True)
         except BaseException as e:
             LOGGER.error("Exception in starting MITM server: %s", e, exc_info=True)
-        finally:
-            self.proxy_str = None
         LOGGER.debug("mitm thread exiting")
     
     def stop(self):
