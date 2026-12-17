@@ -43,6 +43,7 @@ jobs:
           path: |
             dist/MahjongCopilot-windows-x64.zip
             dist/MahjongCopilot-windows-x64.zip.sha256
+            dist/MahjongCopilot-windows-x64.manifest.json
           compression-level: 0
           retention-days: 2
           if-no-files-found: error
@@ -50,23 +51,41 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/download-artifact@v4
         with:
           name: portable
-      - name: Check package and publish a new version
+          path: dist
+      - name: Build one-time patches for full-ZIP-only clients
+        if: needs.build.outputs.tag == 'v0.7.3'
+        run: bash scripts/transition_patches.sh
+      - name: Verify all assets before publishing
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          file=MahjongCopilot-windows-x64.zip
-          sha256sum --check "$file.sha256"
-          [[ "v$(unzip -p "$file" version | tr -d '\r\n')" == "$TAG" ]]
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          gh release create "$TAG" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --latest --title "MahjongCopilot $TAG · Windows x64 Portable" \
-            --notes '下载 MahjongCopilot-windows-x64.zip，全部解压到独立的可写目录，双击 MahjongCopilot.exe。首次可从旧版复制自己的 models 和 settings.json。后续可通过「帮助 → 检查更新」升级。模型和个人配置不随包分发。'
+        working-directory: dist
+        run: bash ../scripts/publish_release.sh
+
+  verify:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install requests cryptography
+      - name: Exercise real GitHub ranges from the previous release
+        run: python scripts/check_incremental.py "${{ needs.build.outputs.tag }}"
