@@ -48,8 +48,6 @@ class Folder:
     LOG = 'log'
     MITM_CONF = 'mitm_config'
     PROXINJECT = 'proxinject'
-    UPDATE = "update"
-    TEMP = 'temp'
     CHROME_EXT = 'chrome_ext'
 
 
@@ -113,11 +111,8 @@ def error_to_str(error:Exception, lan:LanStr) -> str:
 
 def sub_folder(folder_name:str) -> pathlib.Path:
     """ return the subfolder Path, create it if not exists"""
-    try:
-        # PyInstaller creates a temp folder and stores path in _MEIPASS
-        base_path = pathlib.Path(sys._MEIPASS).parent   # pylint: disable=W0212,E1101
-    except Exception:  #pylint: disable=broad-except
-        base_path = pathlib.Path('.')
+    base_path = (pathlib.Path(sys.executable).resolve().parent
+                 if getattr(sys, "frozen", False) else pathlib.Path("."))
         
     subfolder = base_path / folder_name
     if not subfolder.exists():
@@ -188,7 +183,7 @@ def is_certificate_installed(cert_file:str) -> tuple[bool, str]:
             cmd = ['security', 'find-certificate', '-c', serial_number, '/Library/Keychains/System.keychain']
             store_found_phrase = 'attributes:'
         else:   # unsupported platform
-            return False
+            return False, ""
         args = sub_run_args()
         result = subprocess.run(cmd, **args)    #pylint:disable=subprocess-run-check
         # Check if the command output indicates the certificate was found
@@ -203,41 +198,6 @@ def is_certificate_installed(cert_file:str) -> tuple[bool, str]:
         return False, str(e)
     
 
-def install_root_cert(cert_file:str):
-    """ Install Root certificate onto the system
-    params:
-        cert_file(str): certificate file to be installed
-    Returns:
-        (bool, str): True if the certificate is installed successfully, str is the stdout
-    """
-    # Install cert. If the cert exists, system will skip installation
-    if sys.platform == "win32":
-        print(f'"{cert_file}"')
-        full_command = ["certutil","-addstore","Root",cert_file]
-        # full_command = [
-        #     'powershell', '-Command', 
-        #     f"Start-Process 'certutil' -ArgumentList '-addstore', 'Root', '{cert_file}' -Wait -Verb 'RunAs';"
-        #     f"exit $LASTEXITCODE"
-        # ]
-        p=subprocess.run(full_command, **sub_run_args())
-        stdout, stderr = p.stdout, p.stderr        
-    elif sys.platform == "darwin":
-        # TODO Test on MAC system
-        cmd = ['sudo', 'security', 'add-trusted-cert', '-d', '-r', 'trustRoot', '-k', '/Library/Keychains/System.keychain', cert_file]
-        p = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        stdout, stderr = p.stdout, p.stderr
-    else:
-        print("Unknown Platform. Please manually install MITM certificate:", cert_file)
-        return False, ""
-    
-    # Check if successful
-    text = f"{stdout}\n{stderr}"
-    if p.returncode == 0:  # success     
-        return True, text
-    else:   # error        
-        return False, text
-
-    
 def list_children(folder:str, full_path:bool=False, incl_file:bool=True, incl_dir:bool=False) -> list[pathlib.Path]:
     """ return the list of children in the folder 
     params:

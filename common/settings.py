@@ -17,7 +17,7 @@ class Settings:
         # variable names must match keys in json, for saving later
 
         # UI settings
-        self.update_url:str = self._get_value("update_url", "https://update.mjcopilot.com", self.valid_url) # not shown
+        self.portable_browser:bool = self._get_value("portable_browser", True, self.valid_bool)
         self.auto_launch_browser:bool = self._get_value("auto_launch_browser", False, self.valid_bool)
         self.gui_set_dpi:bool = self._get_value("gui_set_dpi", True, self.valid_bool)
         self.browser_width:int = self._get_value("browser_width", 1280, lambda x: 0 < x < 19999)

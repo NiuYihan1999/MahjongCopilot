@@ -208,44 +208,11 @@ class MitmController:
     def get_message(self, block:bool=False, timeout:float=None) -> WSMessage:
         """ pop ws message from the queue. raise queue.Empty if timeout or non-blocked"""
         msg = self.ws_data_addon.message_queue.get(block, timeout)
-        return msg    
-   
-    def install_mitm_cert(self, timeout:float=5):
-        """Check MITM cert, and install if needed
-        Return:
-            bool: True if cert installed already or successfully. False if failed or timeout"""
+        return msg
+
+    def has_trusted_cert(self, timeout:float=5):
+        """Legacy mode can use existing trust only. Never edit the OS certificate store."""
         if not utils.wait_for_file(self.cert_file, timeout):
-            LOGGER.error("MITM certificate not found: %s", self.cert_file)
             return False
-        res, text = utils.is_certificate_installed(self.cert_file)
-        if res:
-            LOGGER.info("MITM certificate already installed: %s", self.cert_file)
-            return True
-        else:
-            LOGGER.info("MITM cert not installed:\n%s", text)
-
-        LOGGER.info("Installing MITM certificate: %s", self.cert_file)
-        install_success, msg = utils.install_root_cert(self.cert_file)
-        if install_success:
-            LOGGER.info("Installed MITM certificate successfully. Output:\n%s",msg)
-            return True
-        else:
-            LOGGER.error("Failed to install MITM certificate. Please install manually. Output:\n%s",msg)
-            return False
-
-            
-if __name__ == '__main__':
-    # Test code
-    utils.initialize_logging('MITM_TEST')    
-    mitm = MitmController(8999)
-    LOGGER.info("Starting MITM")
-    mitm.start()
-    LOGGER.info("Installing certificate")
-    res = mitm.install_mitm_cert()    
-    LOGGER.info("MITM on:%s", mitm.is_running())
-    LOGGER.info("Shutting down mitm")
-    mitm.stop()
-    LOGGER.info("MITM on:%s", mitm.is_running())
-    import time
-    time.sleep(1)
-    LOGGER.info("MITM on:%s", mitm.is_running())
+        trusted, _ = utils.is_certificate_installed(self.cert_file)
+        return trusted

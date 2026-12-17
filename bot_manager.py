@@ -38,12 +38,19 @@ class BotManager:
         self.game_state:GameState = None
 
         self.liqi_parser = liqi.LiqiProto()
-        self.mitm_server = mitm.MitmController(
-            passthrough_cdn=self.st.mitm_passthrough_cdn, stream_http=self.st.stream_http
-        )
-        self.proxy_injector = proxinject.ProxyInjector()
+        # Network settings apply for this manager's lifetime, including relaunches.
+        self.portable_browser = self.st.portable_browser
+        self._upstream_proxy = self.st.upstream_proxy or None
+        self.mitm_server = None
+        self.proxy_injector = None
+        if not self.portable_browser:
+            self.mitm_server = mitm.MitmController(
+                passthrough_cdn=self.st.mitm_passthrough_cdn, stream_http=self.st.stream_http
+            )
+            self.proxy_injector = proxinject.ProxyInjector()
         self.browser = GameBrowser(
             self.st.browser_width, self.st.browser_height,
+            portable_browser=self.portable_browser,
             prefer_edge=self.st.prefer_edge,
             direct_assets=self.st.direct_assets,
             download_diagnostics=self.st.download_diagnostics,
@@ -124,7 +131,7 @@ class BotManager:
         """ return the running game client type. return None if none is running"""
         if self.browser.is_running():
             return utils.GameClientType.PLAYWRIGHT
-        elif self.lobby_flow_id or self.game_flow_id:
+        elif not self.portable_browser and (self.lobby_flow_id or self.game_flow_id):
             return utils.GameClientType.PROXY
         else:
             return None        
@@ -132,10 +139,12 @@ class BotManager:
     def start_browser(self):
         """ Start the browser thread, open browser window """
         ms_url = self.st.ms_url
-        proxy = self.mitm_server.proxy_str
-        if not proxy:
-            LOGGER.warning("Game proxy is not ready. Retry after startup.")
-            return
+        proxy = self._upstream_proxy
+        if not self.portable_browser:
+            proxy = self.mitm_server.proxy_str
+            if not proxy:
+                LOGGER.warning("Game proxy is not ready. Retry after startup.")
+                return
         self.browser.start(ms_url, proxy, self.st.browser_width, self.st.browser_height, self.st.enable_chrome_ext)
     
     def is_browser_zoom_off(self):
@@ -244,6 +253,11 @@ class BotManager:
         self.is_loading_bot = False
         
     def _create_mitm_and_proxinject(self):
+        if self.portable_browser:
+            return
+        if not self.mitm_server.has_trusted_cert():
+            raise utils.MitmCertNotInstalled(self.mitm_server.cert_file)
+
         # create mitm and proxinject threads
         # enable proxyinject requires socks5, which disables upstream proxy
         if self.st.enable_proxinject:
@@ -252,10 +266,7 @@ class BotManager:
         else:
             mode = mitm.HTTP
 
-        self.mitm_server.start(self.st.mitm_port, mode, self.st.upstream_proxy)
-        res = self.mitm_server.install_mitm_cert()
-        if not res:
-            self.main_thread_exception = utils.MitmCertNotInstalled(self.mitm_server.cert_file)
+        self.mitm_server.start(self.st.mitm_port, mode, self._upstream_proxy)
         
         if self.st.enable_proxinject:
             self.proxy_injector.start(self.st.inject_process_name, "127.0.0.1", self.st.mitm_port)
@@ -264,39 +275,53 @@ class BotManager:
     def _run(self):
         """ Keep running the main loop (blocking)"""
         try:
-            self._create_mitm_and_proxinject()
+            if not self.portable_browser:
+                self._create_mitm_and_proxinject()
+            source = self.browser if self.portable_browser else self.mitm_server
             if self.st.auto_launch_browser:
                 self.start_browser()
 
-            while self._stop_event.is_set() is False:   # thread main loop
-                # keep processing majsoul game messages forwarded from mitm server
+            while not self._stop_event.is_set():
                 self.fps_counter.frame()
                 self._loop_pre_msg()
-                try:                    
-                    msg = self.mitm_server.get_message()
-                    self._process_msg(msg)                                  
+                try:
+                    msg = source.get_message()
+                    if msg is None:
+                        self._reset_browser_session()
+                    else:
+                        self._process_msg(msg)
                 except queue.Empty:
                     time.sleep(0.002)
                 except Exception as e:
-                    LOGGER.error("Error processing msg: %s",e, exc_info=True)
-                    self.game_exception = e                    
+                    LOGGER.error("Error processing msg (%s)", type(e).__name__)
+                    self.game_exception = e
                 self._loop_post_msg()
-                                    
-            # loop ended, clean up before exit
-            LOGGER.info("Shutting down browser")
-            self.browser.stop(True)                
-            LOGGER.info("Shutting down MITM")
-            self.mitm_server.stop()
-            if self.proxy_injector.is_running():
-                LOGGER.info("Shutting down proxy injector")
-                self.proxy_injector.stop(True)
-            LOGGER.info("Bot manager thread ending.")         
-            
+
         except Exception as e:
             self.main_thread_exception = e
-            LOGGER.error("Bot Manager Thread Exception: %s", e, exc_info=True)
-            
-    
+            LOGGER.error("Bot Manager Thread Exception (%s)", type(e).__name__)
+        finally:
+            LOGGER.info("Shutting down browser")
+            self.browser.stop(True)
+            if self.portable_browser:
+                self._reset_browser_session()
+            else:
+                LOGGER.info("Shutting down MITM")
+                self.mitm_server.stop()
+                if self.proxy_injector.is_running():
+                    LOGGER.info("Shutting down proxy injector")
+                    self.proxy_injector.stop(True)
+            LOGGER.info("Bot manager thread ending.")
+
+    def _reset_browser_session(self):
+        """Forget pending requests and flows even if Chromium exited abruptly."""
+        self.liqi_parser.init()
+        if self.game_flow_id is not None or self.game_state is not None:
+            self.game_flow_id = None
+            self._process_end_game()
+        self.lobby_flow_id = None
+        self.automation.on_exit_lobby()
+
     def _loop_pre_msg(self):
         """ things to do every loop before processing msg"""
         #  update bot if needed
@@ -305,7 +330,7 @@ class BotManager:
             self.bot_need_update = False
             
         # update mitm if needed: when no one is using mitm
-        if self.mitm_proxinject_need_update:
+        if not self.portable_browser and self.mitm_proxinject_need_update:
             if not (self.browser.is_running()):
                 LOGGER.debug("Updating mitm and proxy injector")
                 self.proxy_injector.stop(True)
@@ -317,10 +342,10 @@ class BotManager:
     def _loop_post_msg(self):
         # things to do in every loop after processing msg
         # check mitm
-        if self.mitm_server.is_running() is False:
-            self.game_exception = utils.MITMException("MITM server stopped")
-        else:   # clear exception
-            if isinstance(self.game_exception, utils.MITMException):
+        if not self.portable_browser:
+            if not self.mitm_server.is_running():
+                self.game_exception = utils.MITMException("MITM server stopped")
+            elif isinstance(self.game_exception, utils.MITMException):
                 self.game_exception = None
                 
         # check overlay
@@ -342,7 +367,7 @@ class BotManager:
             
         
     def _process_msg(self, msg:mitm.WSMessage):
-        """ process websocket message from mitm server"""
+        """Process a game event from the active source."""
         
         if msg.type == mitm.WsType.START:
             LOGGER.debug("Websocket Flow started: %s", msg.flow_id)
@@ -364,13 +389,10 @@ class BotManager:
             try:
                 liqimsg = self.liqi_parser.parse(msg.content)
             except Exception as e:
-                LOGGER.warning("Failed to parse liqi msg: %s\nError: %s", msg.content, e)
+                LOGGER.warning("Failed to parse liqi msg (%s)", type(e).__name__)
                 return
-            liqi_id = liqimsg.get("id")
             liqi_type = liqimsg.get('type')
             liqi_method = liqimsg.get('method')
-            # liqi_data = liqimsg['data']
-            # liqi_datalen = len(liqimsg['data'])
             
             if liqi_method in METHODS_TO_IGNORE:
                 ...
@@ -378,7 +400,6 @@ class BotManager:
             elif (liqi_type, liqi_method) == (liqi.MsgType.RES, liqi.LiqiMethod.oauth2Login):
                 # lobby login msg
                 if self.lobby_flow_id is None:  # record first time in lobby
-                    LOGGER.info("Lobby oauth2Login msg: %s", liqimsg)
                     LOGGER.info("Lobby login done. lobby flow ID = %s", msg.flow_id)                   
                     self.lobby_flow_id = msg.flow_id
                     self.automation.on_lobby_login(liqimsg)                    
@@ -388,7 +409,6 @@ class BotManager:
             elif (liqi_type, liqi_method) == (liqi.MsgType.REQ, liqi.LiqiMethod.authGame):
                 # Game Start request msg: found game flow, initialize game state
                 if self.game_flow_id is None:
-                    LOGGER.info("authGame msg: %s", liqimsg)
                     LOGGER.info("Game Started. Game Flow ID=%s", msg.flow_id)
                     self.game_flow_id = msg.flow_id
                     self.game_state = GameState(self.bot)    # create game state with bot
@@ -401,7 +421,6 @@ class BotManager:
             elif msg.flow_id == self.game_flow_id:
                 # Game Flow Message (in-Game message)
                 # Feed msg to game_state for processing with AI bot
-                LOGGER.debug('Game msg: %s', str(liqimsg))
                 reaction = self.game_state.input(liqimsg)
                 if reaction:
                     self._do_automation(reaction)
@@ -410,14 +429,6 @@ class BotManager:
                 # if self.game_state.is_game_ended:
                 #     self._process_end_game()
             
-            elif msg.flow_id == self.lobby_flow_id:
-                LOGGER.debug(
-                    'Lobby msg(suppressed): id=%s, type=%s, method=%s, len=%d',
-                    liqi_id, liqi_type, liqi_method, len(str(liqimsg)))
-
-            else:
-                LOGGER.debug('Other msg (ignored): %s', liqimsg)
-                
     def _process_idle_automation(self, liqimsg:dict):
         """ do some idle action based on liqi msg"""
         liqi_method = liqimsg['method']

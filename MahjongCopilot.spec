@@ -1,16 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
 a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=[],
-    datas=[],
-    hiddenimports=[],
+    datas=collect_data_files('mitmproxy') + collect_data_files('publicsuffix2'),
+    # Passlib resolves its hash handlers lazily. mitmproxy_rs loads its
+    # Windows backend from Rust. The torch and Playwright hooks collect
+    # their own libraries and driver files.
+    hiddenimports=collect_submodules('passlib.handlers') + [
+        'bcrypt', 'mitmproxy_rs', 'mitmproxy_windows',
+        'libriichi.libriichi', 'liqi_proto.liqi_pb2',
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=['riichi'],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -24,7 +31,8 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
+    contents_directory='_internal',
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -38,7 +46,7 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name='MahjongCopilot',
 )

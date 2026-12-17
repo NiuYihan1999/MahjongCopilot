@@ -1,11 +1,15 @@
 mitmproxy==10.2.4
-playwright==1.42.0
+# passlib 1.7 and liqi.py use APIs removed from newer releases.
+bcrypt>=4.0,<4.1
+protobuf>=4.25,<5
+playwright==1.58.0
+# The PyPI wheel for Windows x64 is CPU-only and uses the NumPy 1.x ABI.
 torch==2.2.1
 requests
-numpy
+numpy>=1.26,<2
 pillow
+# Windows CPython 3.11 x64 uses the bundled libriichi/libriichi.pyd.
 --find-links https://github.com/shinkuan/Akagi/releases/expanded_assets/v0.1.1-libriichi
-riichi>=0.1.1
-tkhtmlview
-pyinstaller
+riichi==0.1.1 ; sys_platform != "win32" or python_version != "3.11" or platform_machine != "AMD64"
+pyinstaller>=6.11,<7
 

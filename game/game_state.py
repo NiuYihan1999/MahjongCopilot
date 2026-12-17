@@ -187,9 +187,9 @@ class GameState:
                     if liqi_data['data']['operation']['seat'] != self.seat:
                         LOGGER.warning("operation seat %s != self.seat %s", liqi_data['data']['operation']['seat'], self.seat)
                     if 'operationList' not in liqi_data['data']['operation']:
-                        LOGGER.warning("No operation List: %s", liqi_data['data']['operation'])
+                        LOGGER.warning("No operation list")
             else:
-                LOGGER.warning("No data in liqi_data: %s", liqi_data)
+                LOGGER.warning("Empty game message")
             
             if liqi_data['name'] == LiqiAction.NewRound:
                 self.kyoku_state.first_round = True
@@ -214,7 +214,7 @@ class GameState:
         
         # unexpected message
         else:
-            LOGGER.warning('Other liqi msg (ignored): %s', liqi_msg)
+            LOGGER.warning('Ignored unrelated game message')
             return None        
         
     
@@ -226,7 +226,6 @@ class GameState:
         sync_msgs = LiqiProto().parse_syncGame(liqi_data)
         reacts = []
         for msg in sync_msgs:
-            LOGGER.debug("sync msg: %s", msg)
             react = self.input(msg)
             reacts.append(react)
         LOGGER.debug('Finished syncing game')

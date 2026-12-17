@@ -27,8 +27,7 @@ class MainGUI(tk.Tk):
         super().__init__()
         self.bot_manager = bot_manager
         self.st = setting
-        self.updater = Updater(self.st.update_url)
-        self.after_idle(self.updater.load_help)
+        self.updater = Updater(self.st.language)
         self.after_idle(self.updater.check_update)        # check update when idle
         
         icon = tk.PhotoImage(file=sub_file(Folder.RES,'icon.png'))
@@ -60,7 +59,7 @@ class MainGUI(tk.Tk):
     def _create_widgets(self):
         """ Create all widgets in the main window"""
         # Main window properties
-        self.title(self.st.lan().APP_TITLE)        
+        self.title(f"{self.st.lan().APP_TITLE}  v{self.updater.local_version}")
         
         # container for grid control
         self.grid_frame = tk.Frame(self)
@@ -252,20 +251,25 @@ class MainGUI(tk.Tk):
         
     
     def _on_exit(self):
-        # Exit the app
-        # pop up that confirm if the user really wants to quit
+        if self.updater.update_status in (UpdateStatus.INSTALLING, UpdateStatus.RESTART):
+            return
         if messagebox.askokcancel(self.st.lan().EXIT, self.st.lan().EIXT_CONFIRM, parent=self):
-            try:
-                LOGGER.info("Exiting GUI and program")
-                self.status_bar.update_column(2, self.st.lan().EXIT + "ing...", self.icon_yellow)
-                self.update_idletasks()
-                self.st.save_json()
-                self.bot_manager.stop(True)
-            except: #pylint:disable=bare-except
-                pass
+            self._shutdown()
+
+    def _shutdown(self):
+        LOGGER.info("Exiting GUI and program")
+        self.status_bar.update_column(2, self.st.lan().EXIT + "...", self.icon_yellow)
+        self.update_idletasks()
+        try:
+            self.st.save_json()
+        except OSError as exc:
+            LOGGER.warning("Could not save settings: %s", exc)
+        try:
+            self.bot_manager.stop(True)
+            self.updater.discard()
+        finally:
             self.quit()
-            
-            
+
     def reload_gui(self):
         """ Clear UI compontes and rebuid widgets"""       
         for widget in self.winfo_children():
@@ -275,6 +279,9 @@ class MainGUI(tk.Tk):
 
     def _update_gui_info(self):
         """ Update GUI widgets status with latest info from bot manager"""
+        if self.updater.update_status == UpdateStatus.RESTART:
+            self._shutdown()
+            return
         try:
             self._update_gui_info_inner()
         except Exception as e:

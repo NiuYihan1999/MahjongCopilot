@@ -145,7 +145,7 @@ class LiqiProto:
                 proto_obj = liqi_pb2_res.FromString(msg_block[1]['data'])
                 dict_obj = MessageToDict(proto_obj, including_default_value_fields=True)
             else:
-                LOGGER.error('unknow msg (type=%s): %s', msg_type, buf)
+                LOGGER.error('Unknown message type %s', msg_type)
                 return None
         result = {'id': msg_id, 'type': msg_type,
                 'method': method_name, 'data': dict_obj}

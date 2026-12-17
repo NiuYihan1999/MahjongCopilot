@@ -2,24 +2,40 @@
 
 麻将 AI 助手，基于 mjai (Mortal模型) 实现的机器人。会对游戏对局的每一步进行指导。现支持雀魂三人、四人麻将。
 
-## 雀魂网页资源下载优化
+## Windows x64 便携版
 
-本分支基于 [latorc/MahjongCopilot](https://github.com/latorc/MahjongCopilot) v0.6.0。改动针对打开雀魂时加载的网页、贴图和游戏资源包。帮助窗口里的程序更新仍使用原版下载器。要使用这些改动，请运行本仓库的源码，见下方[启动步骤](#instructions)。原版 exe 不会自动获得这些改动。
+本分支基于 [latorc/MahjongCopilot](https://github.com/latorc/MahjongCopilot) v0.6.0，从 v0.7.0 开始使用自己的 [GitHub Releases](https://github.com/NiuYihan1999/MahjongCopilot/releases)。
 
-在 **设置 → 游戏下载** 中勾选或取消选项，点击 **保存**，完全退出并重启程序。四项默认开启。
+1. 退出旧版。在发布页下载 `MahjongCopilot-windows-x64.zip`，全部解压到一个新的可写目录，例如 `D:\MahjongCopilot`。保留 `_internal` 等子目录。无需安装程序、Python、系统服务或管理员权限。
+2. 从旧目录复制自己的 `models` 文件夹和 `settings.json` 到新 EXE 旁。同一台电脑可按需复制 `browser_data`、`browser_data_edge`、`chrome_ext` 及兼容 Python 3.11 x64 的 `libriichi3p`。请保留旧版以便回退。不要用旧版的 EXE、`version` 或 `_internal` 覆盖新包。
+3. 双击 `MahjongCopilot.exe`。使用本地模型时，请确认设置中的文件名与 `models` 中的文件一致。发行包包含程序运行环境和备用浏览器，模型权重、三麻扩展、在线账号及个人数据由使用者提供。
+
+**软件更新**　每次打开时会在后台检查本仓库的最新正式版，帮助图标会提示可用更新。可随时点 **帮助 → 检查更新**。点击 **下载更新** 后，程序在当前目录的 `.updates` 暂存文件，检查 GitHub 返回的大小和 SHA-256、压缩包路径及版本。结束对局后点击 **更新并重启** 并确认。下载过程中请保持程序开启，更新前预留压缩包和两份解压文件所需的空间。
+
+程序只替换 `MahjongCopilot.exe`、`_internal`、`resources`、`liqi_proto`、`proxinject`、`LICENSE`、`version`。文件被占用等错误会触发回滚。若遇到断电或提示恢复未完成，请保留 `.updates` 下的备份，可以另解压一份发布包，再复制个人数据。便携版不会注册为已安装程序，也不会修改系统证书库。要移动程序，请完全退出后移动整个文件夹。跨 Windows 用户或设备时可能需要重新登录。
+
+## 网页与游戏下载
+
+默认使用 **便携网页模式**。浏览器直接按系统网络设置或手动指定的上游代理访问游戏。应用通过自己打开的雀魂页面接收对局事件，无需启动本地代理或安装根证书。使用独立的 Edge 配置目录 `browser_data_edge`，也可使用包内 Chromium 的 `browser_data`。首次更换浏览器时可能需要登录和重新下载网页资源。
+
+在 **设置 → 游戏下载** 修改选项，保存后重启程序。
 
 | 选项 | 行为 |
 | --- | --- |
-| 优先使用 Edge | Windows 优先启动系统 Edge。启用浏览器插件、Edge 启动失败或使用其他系统时，使用 Playwright Chromium。 |
-| 静态资源直连 | 上游代理留空时，[列表中的雀魂资源域名](common/utils.py) 直接连接。配置 HTTP 上游代理时保留该线路，对这些域名的 HTTPS 流量只转发、不解密。对局网关仍使用原有代理。 |
-| 流式转发下载内容 | 经过本地代理的普通 HTTP 响应边收边发，保留原有 WebSocket 连接处理。 |
-| 记录慢请求和下载错误 | 在「打开日志文件」中搜索 `Slow download`、`HTTP error` 或 `Network failure`。新诊断仅记录主机名、状态码、首字节和总耗时。慢请求阈值为 2 秒。 |
+| 便携网页模式 | 默认开启。关闭后进入旧代理模式，仅兼容已有受信任证书的配置。原 Windows 客户端代理功能仅在旧模式下可选。 |
+| 优先使用 Edge | 优先使用系统 Edge。启用扩展或 Edge 启动失败时，使用随软件提供的浏览器。取消勾选即可固定使用内置浏览器。 |
+| 静态资源直连、流式转发 | 仅适用于旧代理模式。指定的静态资源域名可跳过本地代理，配置的上游代理仍然保留。 |
+| 记录慢请求和下载错误 | 在日志中搜索 `Slow download`、`HTTP error` 或 `Network failure`，慢请求阈值为 2 秒。 |
 
-Edge 使用独立的 `browser_data_edge`，Chromium 继续使用原来的 `browser_data`。首次切换可能需要重新登录和下载资源。两个浏览器均请求 2 GB 磁盘缓存和 512 MB 媒体缓存，实际用量由浏览器决定。保留 HTTPS 证书校验，请勿将个人浏览器目录、设置文件、日志或证书私钥提交到仓库。
+两个浏览器均请求 2 GB 磁盘缓存和 512 MB 媒体缓存，实际用量由浏览器决定。请勿分享个人目录，设置、日志和浏览器数据可能包含敏感信息。
 
-若要比较速度，可在同一浏览器下只切换「静态资源直连」，对比未缓存的同一资源。日志中的 `direct_assets=True` 表示已启用指定域名直连。仅关闭「优先使用 Edge」即可回到原 Chromium 配置目录。沿用原版「自动代理雀魂 Windows 客户端」的 SOCKS5 模式时，原有上游代理设置仍不生效。
+## 维护便携版
 
-实现参考了 [MahjongCopilot-Edge](https://github.com/atlantisgq/MahjongCopilot-Edge) 的域名分流和 [MahjongCopilotPlus](https://github.com/btlstar/MahjongCopilotPlus) 的流式转发方案。安装依赖后可运行 `python -m unittest discover -s tests -v` 做本地测试，无需登录雀魂。
+在本仓库的 `main` 分支将 `version` 提升到新的 `x.y.z` 版本并提交，即可触发 [Windows portable release](https://github.com/NiuYihan1999/MahjongCopilot/actions/workflows/windows-release.yml)。也可在 Actions 中手动运行。工作流会执行单元测试、Windows 更新重启测试、EXE 启动自检和 ZIP 校验，通过后发布 `vX.Y.Z`。本分支只从自己的正式发布页更新，原作者的新版本不会自动合并或发布。旧版设置中的 `update_url` 不再生效。
+
+在 Windows 端自行打包时，用 Python 3.11 x64 虚拟环境安装依赖，运行 `python scripts/build_portable.py`，在 `dist` 取得 ZIP 和校验文件。单元测试可用 `python -m unittest discover -s tests -v` 运行，不需要登录雀魂。
+
+旧代理模式的下载优化参考了 [MahjongCopilot-Edge](https://github.com/atlantisgq/MahjongCopilot-Edge) 和 [MahjongCopilotPlus](https://github.com/btlstar/MahjongCopilotPlus)。
 
 ---
 
@@ -70,7 +86,7 @@ Features:
 4. Install Playwright + Chromium
 5. Main entry: main.py
 
-### Windows 启动步骤 / Windows quick start
+### Windows 源码启动步骤 / Windows development
 
 使用 Python 3.11 x64 和命令提示符。已下载本仓库 ZIP 的用户，解压后在 `main.py` 所在文件夹打开命令提示符，从第三行开始运行。
 
@@ -79,7 +95,7 @@ git clone https://github.com/NiuYihan1999/MahjongCopilot.git
 cd MahjongCopilot
 py -3.11 -m venv venv
 CALL venv\Scripts\activate.bat
-python -m pip install -r requirements.txt "numpy<2"
+python -m pip install -r requirements.txt
 python -m playwright install chromium
 python main.py
 ```

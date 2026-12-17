@@ -259,6 +259,7 @@ class SettingsWindow(tk.Toplevel):
         menu = tk.Menu(downloads, tearoff=False)
         self.download_vars = {}
         for name, label in (
+            ("portable_browser", lan.PORTABLE_BROWSER),
             ("prefer_edge", lan.PREFER_EDGE),
             ("mitm_passthrough_cdn", lan.PASSTHROUGH_CDN),
             ("stream_http", lan.STREAM_HTTP),
@@ -267,6 +268,15 @@ class SettingsWindow(tk.Toplevel):
             variable = tk.BooleanVar(self, value=getattr(self.st, name))
             self.download_vars[name] = variable
             menu.add_checkbutton(label=label, variable=variable)
+        def show_proxy_options():
+            state = tk.DISABLED if self.download_vars["portable_browser"].get() else tk.NORMAL
+            check_proxy_inject.configure(state=state)
+            number_entry.configure(state=state)
+            for key in ("mitm_passthrough_cdn", "stream_http"):
+                menu.entryconfigure(list(self.download_vars).index(key), state=state)
+
+        menu.entryconfigure(0, command=show_proxy_options)
+        show_proxy_options()
         downloads.configure(menu=menu)
         downloads.pack(pady=20)
         

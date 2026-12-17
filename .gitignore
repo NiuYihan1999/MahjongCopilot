@@ -19,6 +19,7 @@ browser_data_edge/
 log/
 mitm_config/
 temp/
+/.updates/
 /models/*
 test/
 /dev_docs

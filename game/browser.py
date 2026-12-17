@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright, BrowserContext, Page, Error as 
 from common import utils
 from common.utils import Folder, FPSCounter, list_children
 from common.log_helper import LOGGER
+from game.browser_events import attach_game_events
 from game.download_diagnostics import attach_download_diagnostics
 
 # Cache limits in bytes. Use independent profiles to avoid migrating an older
@@ -23,10 +24,11 @@ class GameBrowser:
     Browser runs in a thread, and actions are queued to be processed by the thread"""
 
     def __init__(self, width:int, height:int, *, prefer_edge=True,
-                 direct_assets=False, download_diagnostics=True):
+                 direct_assets=False, download_diagnostics=True, portable_browser=False):
         """ Set browser with viewport size (width, height)"""
         self.prefer_edge = prefer_edge
-        self.direct_assets = direct_assets
+        self._messages = queue.SimpleQueue() if portable_browser else None
+        self.direct_assets = direct_assets and not portable_browser
         self.download_diagnostics = download_diagnostics
         self.width = width
         self.height = height
@@ -121,6 +123,10 @@ class GameBrowser:
         LOGGER.info("Started bundled Chromium")
         return context
 
+    def get_message(self):
+        """Read one portable event. None signals a closed browser session."""
+        return self._messages.get_nowait()
+
     def _run_browser_and_action_queue(self, url:str, proxy:str, enable_chrome_ext:bool=False):
         """Run browser and keep processing the action queue (blocking)."""
         with sync_playwright() as playwright:
@@ -128,56 +134,57 @@ class GameBrowser:
                 self.context = self._launch_context(playwright.chromium, proxy, enable_chrome_ext)
                 pages = self.context.pages
                 self.page = pages[0] if pages and pages[0].url == "about:blank" else self.context.new_page()
+                if self._messages is not None:
+                    attach_game_events(self.page, self._messages)
+                if self.download_diagnostics:
+                    attach_download_diagnostics(self.page, LOGGER)
+                self._run_page(url)
+            except TargetClosedError:
+                pass  # The user closed the browser.
             except (PlaywrightError, OSError) as exc:
-                LOGGER.error("Browser startup failed: %s", exc)
-                self.init_vars()
-                return
-
-            if self.download_diagnostics:
-                attach_download_diagnostics(self.page, LOGGER)
-            try:
-                self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            except PlaywrightError as exc:
-                LOGGER.warning("Page navigation failed (%s). Check your network and certificate.",
-                               type(exc).__name__)
-
-            self._clear_action_queue()
-            # keep running actions until stop event is set
-            while self._stop_event.is_set() is False:
-                self.fps_counter.frame()
-                try:        # test if page is stil alive
-                    if time.time() - self._last_update_time > 1:
-                        self._page_title = self.page.title()
-                        # check zoom level
-                        self.zoomlevel_check = self.page.evaluate("() => window.devicePixelRatio")
-                        self._last_update_time = time.time()
-                except Exception as e:
-                    LOGGER.warning("Page error %s. exiting.", e)
-                    break
-
+                LOGGER.error("Browser failed (%s)", type(exc).__name__)
+            finally:
+                self._page_title = None
+                # Callbacks retain only the old queue. Drop any backlog and let
+                # the bot reset its state before it sees the next page's events.
+                if self._messages is not None:
+                    self._messages = queue.SimpleQueue()
+                    self._messages.put(None)
                 try:
-                    action = self._action_queue.get_nowait()
-                    action()
-                    # LOGGER.debug("Browser action %s",str(action))
-                except queue.Empty:
-                    time.sleep(0.002)
-                except Exception as e:
-                    LOGGER.error('Error processing action: %s', e, exc_info=True)
+                    if self.context:
+                        self.context.close()
+                except TargetClosedError:
+                    pass
+                except PlaywrightError as exc:
+                    LOGGER.error("Error closing browser (%s)", type(exc).__name__)
+                self._clear_action_queue()
+                self.init_vars()
 
-            # stop event is set: close browser
-            LOGGER.debug("Closing browser")
+    def _run_page(self, url):
+        try:
+            self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        except PlaywrightError as exc:
+            LOGGER.warning("Page navigation failed (%s). Check your network and certificate.",
+                           type(exc).__name__)
+
+        self._clear_action_queue()
+        while not self._stop_event.is_set() and not self.page.is_closed():
+            self.fps_counter.frame()
+            if time.time() - self._last_update_time > 1:
+                self._page_title = self.page.title()
+                self.zoomlevel_check = self.page.evaluate("() => window.devicePixelRatio")
+                self._last_update_time = time.time()
+
             try:
-                if self.page.is_closed() is False:
-                    self.page.close()
-                if self.context:
-                    self.context.close()
-            except TargetClosedError as e:
-                # ok if closed already
-                pass
-            except Exception as e:
-                LOGGER.error('Error closing browser: %s', e ,exc_info=True)
-            self.init_vars()
-        return
+                action = self._action_queue.get_nowait()
+            except queue.Empty:
+                # Playwright dispatches sync callbacks only during API calls.
+                self.page.wait_for_timeout(5)
+                continue
+            try:
+                action()
+            except Exception as exc:
+                LOGGER.error("Error processing action (%s)", type(exc).__name__)
 
     def _clear_action_queue(self):
         """ Clear the action queue"""
@@ -193,7 +200,6 @@ class GameBrowser:
             self._stop_event.set()
             if join_thread:
                 self._browser_thread.join()
-            self._browser_thread = None
 
     def is_running(self):
         """ return True if browser thread is still running"""
@@ -323,7 +329,7 @@ class GameBrowser:
         """ mouse click on page at (x,y)"""
         # self.page.mouse.click(x=x, y=y, delay=delay)
         self.page.mouse.down()
-        time.sleep(delay/1000)
+        self.page.wait_for_timeout(delay)
         self.page.mouse.up()
         finish_event.set()
 

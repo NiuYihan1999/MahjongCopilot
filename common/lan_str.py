@@ -31,13 +31,14 @@ class LanStr:
     NO_UPDATE_FOUND = "No new update found"
     DOWNLOADING = "Downloading..."
     UNZIPPING = "Unzipping..."
-    UPDATE_PREPARED = "Update prepared. Click the button to update and restart."
+    UPDATE_PREPARED = "Package verified. Finish your game before restarting."
 
     ### Settings
     SAVE = "Save"
     CANCEL = "Cancel"
     SETTINGS_TIPS = "Restart to apply proxy and download settings"
     DOWNLOAD_SETTINGS = "Game downloads"
+    PORTABLE_BROWSER = "Portable web client (no local proxy or system certificate)"
     PREFER_EDGE = "Prefer Edge on Windows (without extensions)"
     PASSTHROUGH_CDN = "Direct asset downloads unless using an upstream proxy"
     STREAM_HTTP = "Stream proxied downloads"
@@ -95,7 +96,7 @@ class LanStr:
     # errors
     LOCAL_MODEL_ERROR = "Local Model Loading Error!"
     MITM_SERVER_ERROR = "MITM Service Error!"
-    MITM_CERT_NOT_INSTALLED = "Run as admin or manually install MITM cert."
+    MITM_CERT_NOT_INSTALLED = "No trusted proxy certificate. Use portable web mode."
     MAIN_THREAD_ERROR = "Main Thread Error!"
     MODEL_NOT_SUPPORT_MODE_ERROR = "Model not supporting game mode"
     CONNECTION_ERROR = "Network Connection Error"
@@ -163,20 +164,21 @@ class LanStrZHS(LanStr):
     
     # help
     DOWNLOAD_UPDATE = "下载更新"
-    START_UPDATE = "开始更新"
+    START_UPDATE = "更新并重启"
     UPDATE_AVAILABLE = "有新的更新可用"    
     CHECK_FOR_UPDATE = "检查更新"
     CHECKING_UPDATE = "正在检查更新..."
     NO_UPDATE_FOUND = "未发现更新"
     UNZIPPING = "解压中..."
     DOWNLOADING = "下载中..."
-    UPDATE_PREPARED = "更新已准备好。点击按钮更新并重启。"    
+    UPDATE_PREPARED = "校验通过。确认后会关闭程序并更新，请先结束对局。"
     
     # Settings
     SAVE = "保存"
     CANCEL = "取消"
     SETTINGS_TIPS = "代理和游戏下载设置在重启程序后生效"
     DOWNLOAD_SETTINGS = "游戏下载"
+    PORTABLE_BROWSER = "便携网页模式（免本地代理和系统证书）"
     PREFER_EDGE = "Windows 优先使用 Edge（未启用插件时）"
     PASSTHROUGH_CDN = "静态资源直连（设置上游代理时保留转发）"
     STREAM_HTTP = "流式转发下载内容"
@@ -234,7 +236,7 @@ class LanStrZHS(LanStr):
     GAME_NOT_RUNNING = "未启动"
     #error
     LOCAL_MODEL_ERROR = "本地模型加载错误!"
-    MITM_CERT_NOT_INSTALLED = "以管理员运行或手动安装 MITM 证书"
+    MITM_CERT_NOT_INSTALLED = "未找到受信任的代理证书，请开启便携网页模式"
     MITM_SERVER_ERROR = "MITM 服务错误!"
     MAIN_THREAD_ERROR = "主进程发生错误!"
     MODEL_NOT_SUPPORT_MODE_ERROR = "模型不支持游戏模式"
