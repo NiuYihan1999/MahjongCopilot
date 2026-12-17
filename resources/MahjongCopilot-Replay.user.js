@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         MahjongCopilot · 雀魂牌谱下载
 // @namespace    https://github.com/NiuYihan1999/MahjongCopilot
-// @version      0.7.4
-// @description  打开雀魂回放后按 S，导出天凤格式 JSON。仅在本地转换。
+// @version      0.7.5
+// @description  打开雀魂回放后点击右上角「牌谱」或按 S，导出天凤格式 JSON。仅在本地转换。
 // @license      MIT
 // @match        https://game.maj-soul.com/*
 // @match        https://game.majsoul.com/*
@@ -21,8 +21,15 @@
     "mahjongsoul.game.yo-star.com", "majsoul.union-game.com"];
   if (window !== top || location.protocol !== "https:" || !gameHosts.includes(location.host) ||
       (location.host === "majsoul.union-game.com" && !location.pathname.startsWith("/0/"))) return;
+  const host = null; // COPILOT_REPLAY_HOST
   const installed = Symbol.for("MahjongCopilot.replay.v1");
-  if (window[installed]) return;
+  const panelInstalled = Symbol.for("MahjongCopilot.replay.panel.v1");
+  if (window[panelInstalled]) {
+    if (host) window[panelInstalled](host);
+    return;
+  }
+  const legacy = !!window[installed]; // 0.7.4 has a non-configurable boolean marker.
+  let bridge = host;
 
   /*
    * Offline conversion adapted from AsaChiri/majsoul-naga, source:
@@ -752,7 +759,7 @@
       notice.setAttribute("role", "status");
       notice.style.cssText = "position:fixed;top:9%;left:50%;transform:translateX(-50%);" +
         "z-index:2147483647;pointer-events:none;max-width:85vw;overflow-wrap:anywhere;" +
-        "font:15px/1.5 system-ui,sans-serif;color:white;background:#142332ed;padding:9px 16px;" +
+        'font:15px/1.5 "Segoe UI","Microsoft YaHei",Arial,sans-serif;color:white;background:#142332ed;padding:9px 16px;' +
         "border-radius:8px;box-shadow:0 2px 12px #0005;text-align:center";
       document.body.appendChild(notice);
     }
@@ -760,9 +767,170 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => notice.remove(), ms);
   }
-  window.addEventListener("mcp-replay-result", e => {
-    if (typeof e.detail === "string") toast(e.detail.slice(0, 180));
-  });
+  // Keep the small trigger clear of the game's settings button. Only the
+  // expanded panel and trigger receive pointer events over the canvas.
+  let ui, lastName = "", summary = "", checkedLast = false;
+  const pinKey = "MahjongCopilot.replay.pinned";
+  let pinned = false;
+  try { pinned = localStorage.getItem(pinKey) === "1"; } catch { /* Storage is optional. */ }
+  function render() {
+    if (!ui) return;
+    const status = saving ? "正在导出…" : pending ? "牌谱正在加载…" :
+      summary || (replay ? "牌谱已就绪" : "请先打开牌谱回放");
+    ui.status.textContent = status;
+    ui.trigger.title = "牌谱下载 · " + status;
+    ui.trigger.dataset.state = saving || pending ? "busy" : replay ? "ready" : "idle";
+    ui.pin.textContent = pinned ? "已固定" : "固定";
+    ui.pin.setAttribute("aria-pressed", String(pinned));
+    ui.pin.title = pinned ? "取消固定" : "点击游戏时保持面板展开，下次启动时也展开";
+    ui.save.disabled = saving;
+    ui.folder.hidden = !bridge;
+    ui.open.hidden = ui.filename.hidden = !lastName;
+    ui.open.disabled = saving;
+    ui.filename.textContent = ui.filename.title = lastName;
+  }
+
+  async function request(action, payload) {
+    let message;
+    try {
+      const result = await bridge(action, payload);
+      if (result?.ok) return result;
+      message = result?.message || "操作失败，请稍后重试。";
+    } catch {
+      message = "无法连接 MahjongCopilot，请重新打开游戏页。";
+    }
+    if (action !== "last" || (!saving && !lastName)) toast(message);
+  }
+
+  async function expand(show) {
+    if (!ui) return;
+    ui.panel.hidden = !show;
+    ui.trigger.setAttribute("aria-expanded", String(show));
+    if (!show || !bridge || checkedLast || lastName || saving) return;
+    checkedLast = true;
+    const result = await request("last");
+    if (!result) checkedLast = false;
+    if (result?.name && !lastName) {
+      lastName = result.name;
+      render();
+    }
+  }
+
+  function mount() {
+    function element(parent, tag, id, text) {
+      const el = document.createElement(tag);
+      if (id) el.id = "mcp-replay-" + id;
+      if (text) el.textContent = text;
+      parent.appendChild(el);
+      return el;
+    }
+    function button(parent, id, text, action) {
+      const el = element(parent, "button", id, text);
+      el.type = "button";
+      el.addEventListener("click", e => {
+        if (e.isTrusted) void action();
+      });
+      return el;
+    }
+    const root = element(document.documentElement, "div", null);
+    root.id = "mcp-replay";
+    element(root, "style", null, `
+      #mcp-replay {
+        all:initial; position:fixed; z-index:2147483646; top:max(10px, env(safe-area-inset-top));
+        right:max(calc(clamp(64px, 5.5vw, 104px) + max(0px, 50vw - 88.89vh)), env(safe-area-inset-right));
+        color:#f3f8ff; font:500 13px/1.5 "Segoe UI","Microsoft YaHei",Arial,sans-serif;
+        pointer-events:none; user-select:none;
+      }
+      @media (min-width:calc(177.78vh + 196px)) {
+        #mcp-replay {right:max(10px, env(safe-area-inset-right))}
+      }
+      #mcp-replay [hidden] {display:none !important}
+      #mcp-replay button {
+        all:unset; box-sizing:border-box; display:flex; align-items:center; justify-content:center;
+        gap:7px; cursor:pointer; min-height:32px; background:#ffffff12; border-radius:7px;
+      }
+      #mcp-replay button:hover {background:#ffffff24}
+      #mcp-replay button:focus-visible {outline:2px solid white; outline-offset:2px}
+      #mcp-replay button:disabled {opacity:.6; cursor:wait}
+      @media (max-width:1279px) {
+        #mcp-replay-notice {top:auto !important; bottom:9%}
+      }
+      #mcp-replay #mcp-replay-trigger {
+        pointer-events:auto; padding:0 11px; font-weight:600; border-radius:20px; background:#102031df;
+        border:1px solid #d4efff36; box-shadow:0 2px 9px #05101f40;
+      }
+      #mcp-replay #mcp-replay-trigger:is(:hover,[aria-expanded=true]) {background:#20394c}
+      #mcp-replay-trigger::after {
+        content:""; width:6px; height:6px; border-radius:50%; background:#9caebf;
+      }
+      #mcp-replay-trigger[data-state=ready]::after {background:#6df0cc}
+      #mcp-replay-trigger[data-state=busy]::after {background:#ffd286}
+      #mcp-replay-panel {
+        pointer-events:auto; border:1px solid #d4efff36; box-shadow:0 3px 14px #05101f40;
+        background:#102031f2; border-radius:12px;
+        position:absolute; right:0; top:calc(100% + 7px); box-sizing:border-box;
+        width:min(236px, 100vw - 80px); max-height:calc(100vh - 62px); overflow:auto;
+        padding:12px; text-align:left;
+      }
+      #mcp-replay-heading {display:flex; align-items:center; justify-content:space-between; gap:4px; margin:0 0 9px; color:#d2dfec}
+      #mcp-replay #mcp-replay-pin {min-height:24px; padding:0 8px; font-size:12px; white-space:nowrap}
+      #mcp-replay #mcp-replay-pin[aria-pressed=true] {color:#89ead3; background:#89ead31f}
+      #mcp-replay #mcp-replay-save {width:100%; background:#89ead3; color:#0f3033; font-weight:650}
+      #mcp-replay #mcp-replay-save:hover {background:#acf5e3}
+      #mcp-replay kbd {font:600 12px "Segoe UI",sans-serif; padding:0 4px; border:1px solid #0f303370; border-radius:4px}
+      #mcp-replay-filename {
+        margin-top:10px; color:#bbccdb; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+      }
+      #mcp-replay-actions {display:flex; gap:6px}
+      #mcp-replay-actions button {flex:1; margin-top:8px}
+    `);
+    const trigger = button(root, "trigger", "牌谱", () => expand(panel.hidden));
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("width", "16");
+    icon.setAttribute("height", "16");
+    icon.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(icon.namespaceURI, "path");
+    path.setAttribute("d", "M8 1v9 M4 6l4 4 4-4 M2 10v4h12v-4");
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "#89ead3");
+    path.setAttribute("stroke-width", "1.6");
+    path.setAttribute("stroke-linejoin", "round");
+    path.setAttribute("stroke-linecap", "round");
+    icon.appendChild(path);
+    trigger.prepend(icon);
+    const panel = element(root, "div", "panel");
+    panel.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-controls", panel.id);
+    const heading = element(panel, "div", "heading");
+    const status = element(heading, "div", "status");
+    status.setAttribute("role", "status");
+    const pin = button(heading, "pin", "固定", () => {
+      pinned = !pinned;
+      try { localStorage.setItem(pinKey, pinned ? "1" : "0"); } catch { /* Current tab only. */ }
+      render();
+    });
+    const download = button(panel, "save", "下载天凤 JSON", save);
+    download.setAttribute("aria-keyshortcuts", "S");
+    element(download, "kbd", null, "S");
+    const filename = element(panel, "div", "filename");
+    const actions = element(panel, "div", "actions");
+    const open = button(actions, "open", "打开文件", () => request("open"));
+    open.title = "在新标签页查看上次保存的 JSON";
+    const folder = button(actions, "folder", "打开文件夹", () => request("folder"));
+    ui = {trigger, panel, status, pin, save: download, filename, open, folder};
+    render();
+    if (pinned) void expand(true);
+    document.addEventListener("pointerdown", e => {
+      if (e.isTrusted && !pinned && !panel.hidden && !root.contains(e.target)) void expand(false);
+    }, true);
+    root.addEventListener("keydown", e => {
+      if (e.isTrusted && e.key === "Escape" && !panel.hidden) {
+        void expand(false);
+        trigger.focus();
+      }
+    });
+  }
   function frame(data) {
     if (data instanceof ArrayBuffer) return new Uint8Array(data);
     if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
@@ -771,13 +939,16 @@
   function watch(socket, index) {
     if (pending) pending.abort();
     replay = null;
+    summary = "";
     const request = new AbortController();
     pending = request;
+    render();
     const signal = request.signal;
     const timeout = setTimeout(() => request.abort(), 60000);
     signal.addEventListener("abort", () => {
       clearTimeout(timeout);
       if (pending === request) pending = null;
+      render();
     }, { once: true });
     socket.addEventListener("close", () => request.abort(), { signal });
     socket.addEventListener("message", async event => {
@@ -793,6 +964,7 @@
         const result = decodeRecord(one(wrapper, 2));
         checkRecord(/^[a-zA-Z0-9_-]{1,100}$/.test(result.uuid));
         replay = result;
+        render();
         toast("牌谱已就绪 · 按 S 导出天凤 JSON", 2200);
       } catch {
         if (!signal.aborted) request.abort();
@@ -848,10 +1020,20 @@
       return;
     }
     saving = true;
+    render();
     try {
       const data = await replayData(selected);
       if (selected !== replay) return; // A new replay was opened before this one finished.
       const log = convert(data, selected);
+      if (bridge) {
+        const result = await request("save", JSON.stringify(log, null, 2));
+        if (!result) return;
+        lastName = result.name;
+        if (selected === replay) summary = "已保存 · 共 " + log.log.length + " 局";
+        toast("已保存到 replays/" + lastName);
+        void expand(true);
+        return;
+      }
       const blob = new Blob([JSON.stringify(log, null, 2)], {type: "application/json"});
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
@@ -866,14 +1048,28 @@
       toast("这份牌谱未能导出。请确认已完整加载普通三人或四人回放。", 4800);
     } finally {
       saving = false;
+      render();
     }
   }
-  document.addEventListener("keydown", e => {
+  // An earlier 0.7.4 copy already listens on document in the capture phase.
+  // Intercept just its export shortcut at window, leaving text entry alone.
+  window.addEventListener("keydown", e => {
     if (!e.isTrusted || e.repeat || e.isComposing || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey ||
         !(e.code === "KeyS" || e.key === "s" || e.key === "S")) return;
     const target = e.composedPath()[0];
     if (target?.isContentEditable || target?.closest?.("input, textarea, select, [role=textbox]")) return;
+    if (legacy) e.stopPropagation();
     void save();
   }, true);
-  Object.defineProperty(window, installed, {value: true});
+  if (!legacy) Object.defineProperty(window, installed, {value: true});
+  // Tampermonkey can start before Playwright. Accept the local bridge once,
+  // without sharing it or installing a second socket or keyboard listener.
+  Object.defineProperty(window, panelInstalled, {value: connect => {
+    if (bridge || typeof connect !== "function") return;
+    bridge = connect;
+    render();
+    if (ui && !ui.panel.hidden) void expand(true);
+  }});
+  if (document.body) mount();
+  else document.addEventListener("DOMContentLoaded", mount, {once: true});
 })();

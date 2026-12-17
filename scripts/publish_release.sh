@@ -16,7 +16,9 @@ shopt -s nullglob
 patches=(MahjongCopilot-patch-from-v*.zip)
 assets+=("${patches[@]}")
 notes='初次使用请下载 MahjongCopilot-windows-x64.zip，完整解压到独立的可写目录，双击 MahjongCopilot.exe。已使用 v0.7.3 或更高版本时，通过「帮助 → 检查更新」按文件增量更新。清单和校验文件由程序自动读取。'
-if [[ "$TAG" == "v0.7.4" ]]; then
+if [[ "$TAG" == "v0.7.5" ]]; then
+  notes+=$'\n\n游戏页右上角常驻「牌谱」，点「固定」可保持面板展开。打开回放后按 S 或点「下载天凤 JSON」直接保存到 replays。「打开文件」在新标签页查看 JSON，「打开文件夹」进入真实保存目录。以前保存在 replays 的文件可以继续使用。'
+elif [[ "$TAG" == "v0.7.4" ]]; then
   notes+=$'\n\n打开雀魂牌谱回放，看到提示后按 S 导出天凤 JSON。「帮助 → 打开牌谱目录」可查看文件。脚本从首次加载就生效，无需刷新。可选的 Tampermonkey 安装与导入入口也在「帮助」里。'
 fi
 if (( ${#patches[@]} )); then

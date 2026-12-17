@@ -1,9 +1,12 @@
 """Offline browser check using a sample replay, without a game account."""
 from base64 import b64decode
 import json
+import os
+import queue
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
@@ -23,7 +26,7 @@ window.send = (rpc, n) => {
     ws.send(new Uint8Array([2, n, 1, 10, name.length, ...name, 18, 0]));
 };
 ws.onopen = () => send('fetchGameRecord', 57);
-</script><input><button>Test</button>"""
+</script><input><button id="game">Test</button>"""
 
 
 def verify(page, folder):
@@ -42,31 +45,81 @@ def verify(page, folder):
                 ws.send(bytes([3, 57, 1]) + body)
         ws.on_message(respond)
 
+    actions = queue.SimpleQueue()
+
+    def dispatch_action():
+        # Exercise the same sync Playwright thread / action queue as GameBrowser.
+        deadline = monotonic() + 5
+        while actions.empty():
+            page.wait_for_timeout(10)
+            if monotonic() > deadline:
+                raise TimeoutError("No replay action queued")
+        actions.get_nowait()()
+        page.wait_for_timeout(40)
+
     page.set_default_timeout(7000)
     page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=HTML))
     page.route_web_socket("**/*", serve)
     page.on("download", lambda download: downloads.append(download.suggested_filename))
-    replay_export.attach_replay_export(page)
+    replay_export.attach_replay_export(page, actions.put)
     page.goto("https://game.maj-soul.com/1/")
     assert page.evaluate("window.early"), "The first page script ran before the exporter"
-    page.wait_for_function("document.querySelector('#mcp-replay-notice')?.textContent.includes('已就绪')")
-    # A second copy from a userscript manager must not add another key listener.
+    page.wait_for_selector("#mcp-replay-trigger[data-state=ready]")
     page.add_script_tag(path=replay_export.script_path())
+    trigger = page.locator("#mcp-replay-trigger")
+    panel = page.locator("#mcp-replay-panel")
+    filename = page.locator("#mcp-replay-filename")
+    assert trigger.count() == 1 and trigger.is_visible() and not panel.is_visible()
     page.locator("input").focus()
     page.keyboard.press("s")
-    page.locator("button").focus()
+    page.locator("#game").focus()
     page.keyboard.press("Shift+s")
+    trigger.click()
+    assert panel.is_visible() and not page.locator("#mcp-replay-open").is_visible()
+    page.locator("#mcp-replay-save").click()
+    filename.wait_for()
+    output, = (folder / "replays").glob("*.json")
+    assert filename.text_content() == output.name
+    saved = json.loads(output.read_text(encoding="utf-8"))
+    assert saved["ref"] == "sample" and saved["log"] == expected
+    pin = page.locator("#mcp-replay-pin")
+    pin.click()
+    page.locator("#game").click()
+    assert pin.get_attribute("aria-pressed") == "true" and panel.is_visible()
+
+    # A fresh document can find the file again. No transient Playwright download
+    # is required, even for a replay saved by an earlier version of the EXE.
+    page.reload()
+    page.wait_for_selector("#mcp-replay-trigger[data-state=ready]")
+    filename.wait_for()
+    assert pin.get_attribute("aria-pressed") == "true"
+    pin.click()
+    assert filename.text_content() == output.name
+    page.locator("#mcp-replay-open").click()
+    dispatch_action()
+    game, tab = page.context.pages
+    assert game == page and tab.url == output.as_uri(), tab.url
+    assert "sample" in tab.locator("body").inner_text()
+    tab.close()
+    page.bring_to_front()
+    real_open = getattr(os, "startfile", None) if os.environ.get("GITHUB_ACTIONS") == "true" else None
+    with patch.object(replay_export.os, "startfile", create=True, wraps=real_open) as start:
+        page.locator("#mcp-replay-folder").click()
+        dispatch_action()
+        start.assert_called_once_with(output.parent)
+    page.locator("#game").click()
+    assert not panel.is_visible() and trigger.is_visible()
     page.keyboard.press("s")
-    page.wait_for_function("document.querySelector('#mcp-replay-notice')?.textContent.includes('已保存到 replays/')")
-    assert len(sent) == 1, "Export should not request the replay again"
+    page.wait_for_function("name => document.querySelector('#mcp-replay-filename').textContent !== name",
+                           arg=output.name)
+    assert len(list(output.parent.glob("*.json"))) == 2 and output.is_file()
+    assert len(sent) == 2, "Export should not request the replay again"
     page.evaluate("send('fetchGameRecord', 58)")
     page.keyboard.press("s")
     page.wait_for_function("document.querySelector('#mcp-replay-notice')?.textContent.includes('正在加载')")
-    assert downloads == ["MahjongSoul-sample.json"], downloads
-    output, = (folder / "replays").glob("*.json")
-    saved = json.loads(output.read_text(encoding="utf-8"))
-    assert saved["ref"] == "sample" and saved["log"] == expected
-    print(f"Replay verified: first load, S, one file, {len(expected)} rounds, exact match.")
+    assert not downloads and len(list(output.parent.glob("*.json"))) == 2
+    print(f"Replay verified: first load, panel and S, {len(expected)} rounds, no temporary download, "
+          f"reopened JSON in new tab, folder {'opened on Windows' if real_open else 'path verified'}.")
 
 
 def check_browser(chromium, script):
@@ -76,7 +129,8 @@ def check_browser(chromium, script):
         try:
             with (patch.object(replay_export.utils, "sub_folder", return_value=folder),
                   patch.object(replay_export, "script_path", return_value=script)):
-                verify(browser.new_page(offline=True, accept_downloads=True), folder)
+                context = browser.new_context(offline=True, accept_downloads=True)
+                verify(context.new_page(), folder)
         finally:
             browser.close()
 

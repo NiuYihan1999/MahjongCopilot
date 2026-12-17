@@ -81,11 +81,11 @@ class HelpWindow(tk.Toplevel):
         ttk.Button(header, text="打开牌谱目录" if zh else "Open replay folder",
                    command=self._open_replay_folder).pack(side=tk.RIGHT)
         guide = (
-            "在 Copilot 浏览器中打开雀魂牌谱，按 S 即可将当前牌谱保存为天凤 JSON。"
-            "文件保存在 EXE 旁的 replays 文件夹。无需刷新或安装插件。"
+            "打开雀魂回放，按 S 或点右上角「牌谱」下载天凤 JSON。"
+            "可固定面板，打开文件或文件夹。牌谱保存在 EXE 旁的 replays 目录，无需刷新或安装插件。"
             if zh else
-            "Open a Mahjong Soul replay in Copilot’s browser and press S to save it as Tenhou JSON "
-            "in the replays folder beside the EXE. No refresh or extension needed."
+            "Open a replay and press S to save Tenhou JSON "
+            "in replays beside the EXE. The top-right panel can be pinned and opens the file or folder. No refresh or extension needed."
         )
         setup = (
             "可选：在设置中启用浏览器插件，重新打开游戏浏览器。安装 Tampermonkey 后在扩展详情开启「允许用户脚本」，确认导入。未弹出时可手动导入。"

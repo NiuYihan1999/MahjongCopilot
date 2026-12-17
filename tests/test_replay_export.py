@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, IsolatedAsyncioTestCase
 from unittest.mock import Mock, patch
 
 from game import replay_export as replay
@@ -10,61 +10,99 @@ from game.browser import GameBrowser
 from game.browser_launch import candidates
 
 
-class ReplayFilesTest(TestCase):
+class ReplayFilesTest(IsolatedAsyncioTestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.root = Path(self.enterContext(TemporaryDirectory())) / "便携 & 100%"
+        self.root.mkdir()
         self.enterContext(patch.object(replay.utils, "sub_folder", return_value=self.root))
         self.page = Mock(url="https://game.maj-soul.com/1/")
-        self.source = self.root / "download"
+        self.page.main_frame.url = self.page.url
+        self.source = {"page": self.page, "frame": self.page.main_frame}
         self.payload = json.dumps(dict(ref="sample", ver="2.3", ratingc="PF4", log=[[[]] * 17]))
-        self.source.write_text(self.payload, encoding="utf-8")
-        self.item = Mock(url="blob:https://game.maj-soul.com/local",
-                         suggested_filename="MahjongSoul-sample.json")
-        self.item.path.return_value = self.source
+        self.start = self.enterContext(patch.object(replay.os, "startfile", create=True))
+        self.files = replay._ReplayFiles(self.page, lambda action: action())
 
-    def test_only_local_page_init_and_one_callback(self):
-        replay.attach_replay_export(self.page)
-        self.page.add_init_script.assert_called_once_with(path=replay.script_path())
-        self.assertTrue(replay.script_path().is_file())
-        self.assertEqual(self.page.on.call_args.args[0], "download")
+    async def action(self, verb, payload=""):
+        return await self.files.dispatch(self.source, self.files.key, verb, payload)
+
+    def test_only_install_local_script_and_binding_on_startup(self):
+        replay.attach_replay_export(self.page, Mock())
+        self.page.expose_binding.assert_called_once()
+        name, handler = self.page.expose_binding.call_args.args
+        script = self.page.add_init_script.call_args.kwargs["script"]
+        self.assertIn(name, script)
+        self.assertIn(handler.__self__.key, script)
+        self.assertNotIn("COPILOT_REPLAY_HOST", script)
+        self.assertNotIn(handler.__self__.key, replay.script_path().read_text(encoding="utf-8"))
         self.page.goto.assert_not_called()
+        self.page.on.assert_not_called()
         self.assertFalse((self.root / "replays").exists())
-        callback = self.page.on.call_args.args[1]
+
+    async def test_save_uses_actual_file_and_keeps_both_copies(self):
         with patch.object(replay, "datetime") as clock:
             clock.now.return_value.strftime.return_value = "20261218-010000"
-            callback(self.item)
-            callback(self.item)
-        files = sorted((self.root / "replays").iterdir())
-        self.assertEqual(len(files), 2)
-        for entry in files:
-            self.assertEqual(entry.read_text(encoding="utf-8"), self.payload)
-        self.assertIn("已保存到 replays/", self.page.evaluate.call_args.args[1])
+            first = await self.action("save", self.payload)
+            second = await self.action("save", self.payload)
+        self.assertEqual(first, {"ok": True, "name": "20261218-010000-sample.json"})
+        self.assertEqual(second, {"ok": True, "name": "20261218-010000-sample-1.json"})
+        for item in [first, second]:
+            self.assertEqual(replay._checked_file(item["name"]).read_text(encoding="utf-8"), self.payload)
+        self.assertTrue((await self.action("open"))["ok"])
+        tab = self.page.context.new_page.return_value
+        self.assertEqual(tab.goto.call_args.args[0], (self.root / "replays" / second["name"]).as_uri())
+        tab.bring_to_front.assert_called_once()
+        self.assertTrue((await self.action("folder"))["ok"])
+        self.start.assert_called_once_with(self.root / "replays")
+        self.page.goto.assert_not_called()
 
-    def test_unrelated_downloads_are_never_accessed(self):
-        for page, url, name in (
-            ("https://game.maj-soul.com.evil.invalid/", self.item.url, self.item.suggested_filename),
-            ("http://game.maj-soul.com/", self.item.url, self.item.suggested_filename),
-            ("https://majsoul.union-game.com/other/", self.item.url, self.item.suggested_filename),
-            (self.page.url, "https://game.maj-soul.com/file", self.item.suggested_filename),
-            (self.page.url, "blob:https://game.maj-soul.com.invalid/file", self.item.suggested_filename),
-            (self.page.url, self.item.url, "MahjongSoul-../../abc.json"),
-            (self.page.url, self.item.url, "other.json"),
-        ):
-            with self.subTest(page=page, url=url, name=name):
-                item = Mock(url=url, suggested_filename=name)
-                replay._on_download(Mock(url=page), item)
-                item.path.assert_not_called()
+    async def test_can_open_previous_074_replay_after_restart(self):
+        folder = replay.replay_folder()
+        old = folder / "20261217-235959-sample.json"
+        old.write_text(self.payload, encoding="utf-8")
+        (folder / "unrelated.json").write_text(self.payload, encoding="utf-8")
+        (folder / "20261218-090000-different.json").write_text(self.payload, encoding="utf-8")
+        (folder / "20261218-100000-sample.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(await self.action("last"), {"ok": True, "name": old.name})
+        self.assertTrue((await self.action("open"))["ok"])
+        self.assertEqual(self.page.context.new_page.return_value.goto.call_args.args[0], old.as_uri())
+        old.unlink()
+        self.assertFalse((await self.action("open"))["ok"])
+        self.page.context.new_page.assert_called_once()
+        self.assertTrue((await self.action("folder"))["ok"])
+        self.assertEqual(await self.action("last"), {"ok": True, "name": ""})
+
+    async def test_not_a_general_purpose_file_or_shell_api(self):
+        for verb, payload in [("open", "../a.json"), ("folder", "C:/"), ("exec", ""), ("last", "*")]:
+            self.assertFalse((await self.action(verb, payload))["ok"])
+        for source, key in [({"page": self.page, "frame": Mock(url=self.page.url)}, self.files.key),
+                            ({"page": Mock(), "frame": self.page.main_frame}, self.files.key),
+                            (self.source, "wrong")]:
+            self.assertFalse((await self.files.dispatch(source, key, "save", self.payload))["ok"])
+        for url in ("https://game.maj-soul.com.evil.invalid/", "http://game.maj-soul.com/",
+                    "https://majsoul.union-game.com/other/", "https://game.maj-soul.com:444/"):
+            self.page.url = self.page.main_frame.url = url
+            self.assertFalse((await self.action("folder"))["ok"])
+            self.assertFalse((await self.action("save", self.payload))["ok"])
+        self.start.assert_not_called()
+        self.page.context.new_page.assert_not_called()
         self.assertFalse((self.root / "replays").exists())
 
     def test_invalid_content_is_not_persisted(self):
-        for payload in ["{", "[]", self.payload.replace("sample", "different"),
+        for payload in ["{", "[]", self.payload.replace("sample", "../invalid"), None,
                         self.payload.replace("PF4", "PF5"), self.payload.replace("[], ", "")]:
-            self.source.write_text(payload, encoding="utf-8")
             with self.assertRaises(ValueError):
-                replay._persist(self.source, "sample")
+                replay._persist(payload)
         with patch.object(replay, "_MAX_JSON", 4), self.assertRaises(ValueError):
-            replay._persist(self.source, "sample")
+            replay._persist(self.payload)
         self.assertFalse((self.root / "replays").exists())
+
+    async def test_folder_works_before_downloading_and_reports_os_error(self):
+        self.start.side_effect = PermissionError("denied")
+        self.assertFalse((await self.action("folder"))["ok"])
+        self.assertTrue((self.root / "replays").is_dir())
+        self.assertEqual(self.start.call_args.args[0], self.root / "replays")
+        self.assertFalse((await self.action("open"))["ok"])
+        self.page.context.new_page.assert_not_called()
 
     def test_symlink_is_not_followed(self):
         try:
@@ -72,8 +110,14 @@ class ReplayFilesTest(TestCase):
         except OSError:
             self.skipTest("This Windows account cannot create test symlinks")
         with self.assertRaises(ValueError):
-            replay._persist(self.source, "sample")
+            replay._persist(self.payload)
         self.assertFalse(list(self.root.glob("*.json")))
+
+    async def test_replaced_file_is_revalidated_before_opening(self):
+        item = await self.action("save", self.payload)
+        (self.root / "replays" / item["name"]).write_text("<html>", encoding="utf-8")
+        self.assertFalse((await self.action("open"))["ok"])
+        self.page.context.new_page.assert_not_called()
 
 
 class ExtensionSetupTest(TestCase):

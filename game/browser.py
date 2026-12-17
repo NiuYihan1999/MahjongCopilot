@@ -194,10 +194,10 @@ class GameBrowser:
                         if self.download_diagnostics:
                             attach_download_diagnostics(self.page, LOGGER)
                         try:
-                            attach_replay_export(self.page)
+                            attach_replay_export(self.page, self._action_queue.put)
                         except TargetClosedError:
                             raise
-                        except (OSError, PlaywrightError) as exc:
+                        except (OSError, ValueError, PlaywrightError) as exc:
                             LOGGER.warning("Replay export unavailable (%s)", type(exc).__name__)
                         if attempt.store_extensions:
                             self.replay_setup = ReplaySetup(self.context, attempt.engine)

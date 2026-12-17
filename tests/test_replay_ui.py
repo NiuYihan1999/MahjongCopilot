@@ -31,7 +31,7 @@ class ReplayHelpTest(TestCase):
 
     def test_bilingual_instructions_are_offline_and_lazy(self):
         for lang, phrases in [
-            ("ZHS", ("按 S", "天凤 JSON", "无需刷新", "允许用户脚本")),
+            ("ZHS", ("按 S", "天凤 JSON", "右上角", "固定", "无需刷新", "允许用户脚本")),
             ("EN", ("press S", "Tenhou JSON", "No refresh", "Allow User Scripts")),
         ]:
             with self.subTest(lang=lang):
