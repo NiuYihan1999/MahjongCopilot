@@ -17,6 +17,7 @@ venv/
 browser_data/
 browser_data_edge/
 browser_data_recovery/
+replays/
 log/
 mitm_config/
 temp/

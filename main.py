@@ -89,6 +89,14 @@ def _test_browser_profiles(root):
             self.visible_size = self.page.evaluate("() => [innerWidth, innerHeight]")
             if min(self.visible_size) <= 0:
                 raise RuntimeError("Empty native browser viewport")
+            # No contact with a game server. The first inline page script must
+            # already see the userscript shipped with the portable executable.
+            self.context.set_offline(True)
+            self.page.route("**/*", lambda route: route.fulfill(
+                content_type="text/html", body=(
+                    "<!doctype html><script>document.title = "
+                    "window[Symbol.for('MahjongCopilot.replay.v1')] ? 'Portable' : 'Missing';</script>"
+                )))
             super()._run_page(url)
 
     with TemporaryDirectory(dir=root / "temp", ignore_cleanup_errors=True) as temp_root:
@@ -98,12 +106,14 @@ def _test_browser_profiles(root):
             width, height = (1920, 1080) if maximize else (960, 540)
             browser = TestBrowser(width, height, portable_browser=True, maximized=maximize,
                                   prefer_edge=(scenario == "preferred"))
-            browser.start("data:text/html,<title>Portable</title>")
+            browser.start("https://game.maj-soul.com/1/", enable_chrome_ext=(scenario == "preferred"))
             try:
                 deadline = time.monotonic() + 50
                 while browser.is_running() and time.monotonic() < deadline:
                     if browser._page_title == "Portable":
                         break
+                    if browser._page_title == "Missing":
+                        raise RuntimeError(f"{scenario}: replay script not active on first load")
                     time.sleep(0.05)
                 if browser._page_title != "Portable":
                     raise RuntimeError(f"{scenario}: {browser.launch_error or 'Browser did not start'}")
@@ -115,7 +125,7 @@ def _test_browser_profiles(root):
                 if sys.platform == "win32" and browser.window_state != expected:
                     raise RuntimeError(f"{scenario}: expected {expected}, got {browser.window_state}")
                 w, h = browser.visible_size
-                results.append(f"{scenario}={browser.active_engine}/{browser.window_state}/{w}x{h}")
+                results.append(f"{scenario}={browser.active_engine}/{browser.window_state}/{w}x{h}/replay")
             finally:
                 browser.stop(join_thread=True)
         (root / "self-test-browser.log").write_text(", ".join(results), encoding="utf-8")

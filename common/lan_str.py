@@ -50,7 +50,7 @@ class LanStr:
     START_WINDOW = "Start window"
     MAXIMIZED = "Maximized"
     MAJSOUL_URL = "Majsoul URL"
-    ENABLE_CHROME_EXT = "Enable Chrome Extensioins"
+    ENABLE_CHROME_EXT = "Enable Chrome Extensions"
     LANGUAGE = "Display Language"
     CLIENT_INJECT_PROXY = "Auto Proxy Majsoul Windows Client"
     MODEL_TYPE = "AI Model Type"

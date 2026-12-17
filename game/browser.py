@@ -16,6 +16,7 @@ from common.log_helper import LOGGER
 from game.browser_events import attach_game_events
 from game.browser_launch import Launch, candidates, failure_detail
 from game.download_diagnostics import attach_download_diagnostics
+from game.replay_export import ReplaySetup, attach_replay_export
 from game.window_layout import GameArea, initial_window
 
 # Cache limits in bytes. Use independent profiles to avoid migrating an older
@@ -56,6 +57,7 @@ class GameBrowser:
         self._last_update_time:float = 0
         self.zoomlevel_check:float = None
         self.window_state = None
+        self.replay_setup = None
 
         # overlay info
         self._canvas_id = None              # for overlay
@@ -97,7 +99,8 @@ class GameBrowser:
         if enable_chrome_ext:
             folders = list_children(utils.sub_folder(Folder.CHROME_EXT), True, False, True)
             extensions = tuple(path for path in folders if (Path(path) / "manifest.json").is_file())
-        return candidates(self.prefer_edge and sys.platform == "win32", extensions)
+        return candidates(self.prefer_edge and sys.platform == "win32", extensions,
+                          store_extensions=bool(enable_chrome_ext))
 
     def _profile(self, folder):
         return utils.sub_folder(folder)
@@ -111,7 +114,11 @@ class GameBrowser:
         args.append("--start-maximized" if self.maximized else f"--window-size={self.width},{self.height}")
         if attempt.extensions:
             paths = ",".join(attempt.extensions)
-            args.extend(["--disable-extensions-except=" + paths, "--load-extension=" + paths])
+            args.append("--load-extension=" + paths)
+        ignored = ["--enable-automation"]
+        if attempt.store_extensions:
+            # Opted-in, persistent profile. Permit store extensions on subsequent launches.
+            ignored.append("--disable-extensions")
         channel = {"channel": "msedge"} if attempt.engine == "Edge" else {}
         return chromium.launch_persistent_context(
             user_data_dir=self._profile(attempt.folder),
@@ -119,13 +126,22 @@ class GameBrowser:
             no_viewport=True,
             # Leave the address bar, sandbox and Playwright control pipe intact.
             # The automation infobar otherwise takes a row from the game viewport.
-            ignore_default_args=["--enable-automation"],
+            ignore_default_args=ignored,
+            accept_downloads=True,
             proxy=proxy_config,
             chromium_sandbox=True,
             args=args,
             timeout=15000,
             **channel,
         )
+
+    def open_replay_setup(self, step):
+        """Open a trusted extension page on the owner thread, leaving the game tab alone."""
+        setup = self.replay_setup
+        if step not in ("store", "script") or not setup or not self.is_page_normal():
+            return False
+        self._action_queue.put(lambda: setup.open(step))
+        return True
 
     def get_message(self):
         """Read one portable event. None signals a closed browser session."""
@@ -177,6 +193,14 @@ class GameBrowser:
                             attach_game_events(self.page, self._messages)
                         if self.download_diagnostics:
                             attach_download_diagnostics(self.page, LOGGER)
+                        try:
+                            attach_replay_export(self.page)
+                        except TargetClosedError:
+                            raise
+                        except (OSError, PlaywrightError) as exc:
+                            LOGGER.warning("Replay export unavailable (%s)", type(exc).__name__)
+                        if attempt.store_extensions:
+                            self.replay_setup = ReplaySetup(self.context, attempt.engine)
                         LOGGER.info("Browser ready engine=%s profile=%s window=%s", attempt.engine,
                                     attempt.folder, self.window_state)
                         stage = "running"
@@ -226,6 +250,11 @@ class GameBrowser:
                 # OS display scaling is not browser zoom. CSS coordinates are DPI-independent.
                 self.zoomlevel_check = self.page.evaluate("() => window.visualViewport?.scale ?? 1")
                 self._last_update_time = time.time()
+                if self.replay_setup and self.replay_setup.deadline:
+                    try:
+                        self.replay_setup.poll()
+                    except PlaywrightError as exc:
+                        LOGGER.warning("Could not open replay script installer (%s)", type(exc).__name__)
 
             try:
                 action = self._action_queue.get_nowait()

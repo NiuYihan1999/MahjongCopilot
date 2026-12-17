@@ -22,6 +22,20 @@
 
 程序只替换 `MahjongCopilot.exe`、`_internal`、`resources`、`liqi_proto`、`proxinject`、`LICENSE`、`version`。文件被占用等错误会触发回滚。若遇到断电或提示恢复未完成，请保留 `.updates` 下的备份，可以另解压一份发布包，再复制个人数据。便携版不会注册为已安装程序，也不会修改系统证书库。要移动程序，请完全退出后移动整个文件夹。跨 Windows 用户或设备时可能需要重新登录。
 
+## 牌谱下载与 Tampermonkey
+
+从 v0.7.4 起，用 Copilot 打开雀魂，进入 **牌谱 → 回放**，看到「牌谱已就绪」后在游戏页按一次 **S**。在 **帮助 → 打开牌谱目录** 查看天凤格式 JSON，文件位于 `MahjongCopilot.exe` 旁的 `replays` 目录。更新程序时会保留这些文件。若打开了另一份牌谱，请等新回放加载后再按 S。在输入框打字不会触发下载。
+
+程序随包提供 [MahjongCopilot-Replay.user.js](resources/MahjongCopilot-Replay.user.js)，每次打开游戏页时都在页面脚本之前加载，无需刷新。Edge、内置 Chrome 和备用配置均可直接使用。脚本只处理本页打开的回放，支持普通三麻和四麻。部分长牌谱需要从游戏提供的地址读取数据。转换在本机执行，不会提交给第三方分析服务。导出的 JSON 含玩家昵称及牌谱编号，分享前请检查内容。
+
+若还想在 **Tampermonkey** 中管理这份脚本，在 Copilot 的独立配置中完成一次安装即可。
+
+1. 勾选 **设置 → 启用浏览器插件**，保存，关闭并重新打开 Copilot 的游戏浏览器。带星号的备用配置不启用扩展。
+2. 点 **帮助 → 安装 Tampermonkey**，在官方商店确认添加。按[扩展说明](https://www.tampermonkey.net/faq.php?ext=dhdg&q=Q209)在扩展详情中开启「允许用户脚本」。
+3. 检测到扩展启动后，程序会尝试打开脚本安装页。确认安装即可。如果没有弹出，点 **帮助 → 导入牌谱脚本**。无法访问 GitHub 时，也可以在 Tampermonkey 中新建脚本，用便携目录下 `resources/MahjongCopilot-Replay.user.js` 的全部文本替换模板并保存。
+
+内置脚本与扩展中的同一脚本共用一个运行标记，避免重复下载。只需要导出时，可保留默认设置。转换器与测试样本改编自 [AsaChiri/majsoul-naga](https://github.com/AsaChiri/majsoul-naga/tree/75d815e41855149823d985be86359233a64d869b)，沿用 [MIT 许可](tests/fixtures/LICENSE-AsaChiri)。
+
 ## 浏览器窗口
 
 从 v0.7.2 起，首次升级和全新解压均默认启用 **设置 → 启动窗口 → 自动最大化**，效果与点击浏览器右上角的最大化按钮相同，保留地址栏和 Windows 任务栏。也可以在这里选择窗口尺寸，保存后下次打开游戏浏览器时生效。

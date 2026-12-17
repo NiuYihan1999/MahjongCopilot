@@ -1,4 +1,5 @@
 """Offline help and explicit updates. No external help content is loaded on startup."""
+import os
 import tkinter as tk
 from tkinter import ttk, messagebox
 import webbrowser
@@ -60,7 +61,9 @@ class HelpWindow(tk.Toplevel):
             ("版本发布页" if zh else "Releases", RELEASES),
         ]:
             ttk.Button(links, text=label, command=lambda url=url: webbrowser.open(url)).pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Separator(body).pack(fill=tk.X, pady=16)
+        ttk.Separator(body).pack(fill=tk.X, pady=12)
+        self._add_replay_section(body, zh)
+        ttk.Separator(body).pack(fill=tk.X, pady=12)
         ttk.Label(body, text=f"GitHub Releases · {REPO}").pack(anchor="w")
         self.update_str_var = tk.StringVar(self)
         ttk.Label(body, textvariable=self.update_str_var, wraplength=510).pack(anchor="w", pady=10)
@@ -69,6 +72,58 @@ class HelpWindow(tk.Toplevel):
         ttk.Button(body, text="OK", command=self.destroy, width=8).pack(side=tk.RIGHT)
         self._last_status = None
         self._refresh_ui()
+
+    def _add_replay_section(self, body, zh):
+        header = ttk.Frame(body)
+        header.pack(fill=tk.X)
+        title = "牌谱下载 / Tampermonkey" if zh else "Replay downloads / Tampermonkey"
+        ttk.Label(header, text=title).pack(side=tk.LEFT)
+        ttk.Button(header, text="打开牌谱目录" if zh else "Open replay folder",
+                   command=self._open_replay_folder).pack(side=tk.RIGHT)
+        guide = (
+            "在 Copilot 浏览器中打开雀魂牌谱，按 S 即可将当前牌谱保存为天凤 JSON。"
+            "文件保存在 EXE 旁的 replays 文件夹。无需刷新或安装插件。"
+            if zh else
+            "Open a Mahjong Soul replay in Copilot’s browser and press S to save it as Tenhou JSON "
+            "in the replays folder beside the EXE. No refresh or extension needed."
+        )
+        setup = (
+            "可选：在设置中启用浏览器插件，重新打开游戏浏览器。安装 Tampermonkey 后在扩展详情开启「允许用户脚本」，确认导入。未弹出时可手动导入。"
+            if zh else
+            "Optional: enable extensions and reopen the browser. Install Tampermonkey, enable “Allow User Scripts” "
+            "in its details and confirm the import. If no prompt appears, click Import replay script."
+        )
+        for note in (guide, setup):
+            ttk.Label(body, text=note, wraplength=510, justify=tk.LEFT).pack(anchor="w", pady=4)
+        buttons = ttk.Frame(body)
+        buttons.pack(fill=tk.X)
+        ttk.Button(buttons, text="安装 Tampermonkey" if zh else "Install Tampermonkey",
+                   command=lambda: self._open_replay_setup("store")).pack(side=tk.LEFT, padx=(0, 8))
+        ttk.Button(buttons, text="导入牌谱脚本" if zh else "Import replay script",
+                   command=lambda: self._open_replay_setup("script")).pack(side=tk.LEFT)
+
+    def _open_replay_folder(self):
+        from game.replay_export import replay_folder
+        try:
+            os.startfile(replay_folder())
+        except (OSError, ValueError) as exc:
+            title = "无法打开牌谱目录" if self.st.language == "ZHS" else "Cannot open replay folder"
+            messagebox.showerror(title, str(exc), parent=self)
+
+    def _open_replay_setup(self, target):
+        browser = self.master.bot_manager.browser
+        if browser and browser.is_running() and browser.open_replay_setup(target):
+            return
+        lan = self.st.lan()
+        option = f"{lan.SETTINGS} → {lan.ENABLE_CHROME_EXT}"
+        hint = (
+            f"请勾选「{option}」并保存，重新打开 Copilot 游戏浏览器后再试。"
+            "备用配置模式不支持扩展。\n\n内置的 S 键导出无需插件。"
+            if self.st.language == "ZHS" else
+            f"Check {option}, save, then reopen Copilot’s game browser and try again. "
+            "The recovery profile does not support extensions.\n\nPress S to export without an extension."
+        )
+        messagebox.showinfo("Tampermonkey", hint, parent=self)
 
     def _start_update(self):
         lan = self.st.lan()

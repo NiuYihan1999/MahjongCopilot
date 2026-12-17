@@ -20,6 +20,7 @@ from release_package import ARCHIVE, MANIFEST, MAX_BYTES, extract_verified
 # proxy keys, settings, logs, and local browser extensions must stay local.
 ASSETS = {
     "resources": (
+        "MahjongCopilot-Replay.user.js",
         "exit.png", "gray.png", "green.png", "help.png", "help_update.png",
         "icon.ico", "icon.png", "log.png", "mainmenu.png", "mainmenu_mask.png",
         "majsoul.png", "overlay.png", "play.png", "ready.png", "red.png",
@@ -99,6 +100,13 @@ def test_and_archive(app, stage):
         raise
 
     print("Headed browser checks:", (app / "self-test-browser.log").read_text(encoding="utf-8"))
+
+    from check_replay import check_browser
+    driver = app / "_internal/playwright/driver"
+    subprocess.run([driver / "node.exe", "--test", ROOT / "tests/replay_converter.cjs"],
+                   cwd=ROOT, timeout=45, check=True)
+    chromium, = (driver / "package/.local-browsers").glob("chromium-*/chrome-win*/chrome.exe")
+    check_browser(chromium, app / "resources/MahjongCopilot-Replay.user.js")
 
     archive = stage / ARCHIVE
     with ZipFile(archive, "x", ZIP_DEFLATED, compresslevel=6) as package:

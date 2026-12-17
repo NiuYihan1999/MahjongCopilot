@@ -16,13 +16,14 @@ class Launch:
     folder: str
     extensions: tuple[str, ...] = ()
     recovery: bool = False
+    store_extensions: bool = False
 
 
-def candidates(use_edge, extensions):
+def candidates(use_edge, extensions, *, store_extensions=False):
     """Respect the existing profile and only fall back if startup fails."""
     if use_edge and not extensions:
-        yield Launch("Edge", Folder.EDGE_DATA)
-    yield Launch("Chrome", Folder.BROWSER_DATA, extensions)
+        yield Launch("Edge", Folder.EDGE_DATA, store_extensions=store_extensions)
+    yield Launch("Chrome", Folder.BROWSER_DATA, extensions, store_extensions=store_extensions)
     # Keep a separate persistent profile without extensions or cache tuning.
     yield Launch("Chrome", Folder.RECOVERY_DATA, recovery=True)
 
