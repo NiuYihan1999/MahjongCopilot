@@ -4,68 +4,45 @@ on:
     branches: [main]
     paths: ['.github/workflows/resume-0.7.2.yml']
 permissions:
-  actions: read
   contents: write
-concurrency:
-  group: portable-release
-  cancel-in-progress: false
 jobs:
-  resume:
+  verify:
     if: github.repository == 'NiuYihan1999/MahjongCopilot' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: portable
-          github-token: ${{ github.token }}
-          run-id: 50094536260
-      - name: Verify the existing build, upload to the original draft and publish
+      - name: Verify v0.7.2 and clean up only the empty retry draft
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE: c0179aa7a503e228c7bff80b120002f203d98c5d
-          PACKAGE_SHA: 607ae124fc8f5cd032f44e5be8ef66a36dcc595cd09a42ca472f420510dfe92d
+          DIGEST: sha256:607ae124fc8f5cd032f44e5be8ef66a36dcc595cd09a42ca472f420510dfe92d
         shell: bash
         run: |
           set -euo pipefail
-          file=MahjongCopilot-windows-x64.zip
-          repo="repos/$GITHUB_REPOSITORY"
-          draft="$repo/releases/486637510"
-          test "$(gh api "$repo/commits/main" --jq .sha)" = "$GITHUB_SHA"
-          test "$(gh api "$repo/compare/$SOURCE...$GITHUB_SHA" --jq '.files[].filename')" = .github/workflows/resume-0.7.2.yml
-          echo "$PACKAGE_SHA  $file" | sha256sum -c -
-          test "$(cat "$file.sha256")" = "$PACKAGE_SHA  $file"
-          test "$(unzip -p "$file" version | tr -d '\r\n')" = 0.7.2
-          gh api "$draft" > original.json
-          jq -e '.draft and .tag_name == "v0.7.2" and .author.login == "github-actions[bot]" and .target_commitish == env.SOURCE and (.prerelease | not)' original.json
-          for asset in "$file" "$file.sha256"; do
-            digest="sha256:$(sha256sum "$asset" | cut -d' ' -f1)"
-            for attempt in 1 2 3; do
-              found=$(gh api "$draft/assets" | jq -r --arg file "$asset" '.[] | select(.name == $file) | .digest')
-              if [[ "$found" == "$digest" ]]; then break; fi
-              test -z "$found"
-              curl -fsS -X POST --upload-file "$asset" -H "Authorization: Bearer $GH_TOKEN" \
-                -H 'Content-Type: application/octet-stream' \
-                "https://uploads.github.com/$draft/assets?name=$asset" -o response.json || sleep 5
-              sleep 2
-            done
-            gh api "$draft/assets" | jq -e --arg f "$asset" --arg d "$digest" 'any(.[]; .name == $f and .state == "uploaded" and .digest == $d)'
-          done
-          test "$(gh api "$draft/assets" --jq length)" = 2
-          test "$(gh api "$repo/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          base="https://api.github.com/repos/$GITHUB_REPOSITORY/releases"
+          api() { curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$@"; }
+          verify() {
+            api -f "$base/latest" > published.json
+            jq -e '.id == 486637510 and .tag_name == "v0.7.2" and .target_commitish == env.SOURCE and
+              .draft == false and .prerelease == false and (.assets|length) == 2 and
+              any(.assets[]; .name == "MahjongCopilot-windows-x64.zip" and .state == "uploaded" and .digest == env.DIGEST)' published.json
+          }
+          verify
+          duplicate="$base/486637821"
           for attempt in 1 2 3; do
-            if [[ "$(gh api "$draft" --jq .draft)" == false ]]; then break; fi
-            gh api -X PATCH "$draft" -F draft=false -f make_latest=true --silent || sleep 5
-            sleep 2
+            status=$(api -o duplicate.json -w '%{http_code}' "$duplicate")
+            if [[ $status == 404 ]]; then break; fi
+            test "$status" = 200
+            jq -e --slurpfile orig published.json '
+              .id == 486637821 and .draft and .author.login == "github-actions[bot]" and
+              .target_commitish == env.SOURCE and .tag_name == "v0.7.2" and
+              .created_at == "2026-12-17T16:01:18Z" and .updated_at == .created_at and
+              .name == $orig[0].name and .body == $orig[0].body and (.assets | length) == 0
+            ' duplicate.json
+            api -X DELETE -o /dev/null -w 'Empty duplicate HTTP %{http_code}\n' "$duplicate"
+            sleep 5
           done
-          gh api "$repo/releases/latest" | jq -e '.id == 486637510 and .tag_name == "v0.7.2" and .draft == false and (.assets | length) == 2'
-          # Only clean up the untouched, empty duplicate produced by the failed retry.
-          duplicate="$repo/releases/486637821"
-          if gh api "$duplicate" > duplicate.json && jq -e --slurpfile orig original.json '
-            .id == 486637821 and .draft and .author.login == "github-actions[bot]" and
-            .target_commitish == env.SOURCE and .tag_name == "v0.7.2" and
-            .created_at == "2026-12-17T16:01:18Z" and .updated_at == .created_at and
-            .name == $orig[0].name and .body == $orig[0].body and (.assets | length) == 0
-          ' duplicate.json; then
-            gh api -X DELETE "$duplicate" --silent
+          verify
+          if [[ "$(api -o /dev/null -w '%{http_code}' "$duplicate")" != 404 ]]; then
+            echo "::warning::GitHub retained the empty duplicate draft. The published ZIP is verified."
           fi
