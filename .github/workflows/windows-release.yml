@@ -1,0 +1,72 @@
+name: Windows portable release
+
+on:
+  push:
+    branches: [main]
+    paths: [version]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: portable-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'NiuYihan1999/MahjongCopilot' && github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: version
+        shell: pwsh
+        run: |
+          $v = (Get-Content -Raw version).Trim()
+          if ($v -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected x.y.z in version' }
+          "tag=v$v" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+      - run: python scripts/build_portable.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable
+          path: |
+            dist/MahjongCopilot-windows-x64.zip
+            dist/MahjongCopilot-windows-x64.zip.sha256
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: portable
+      - name: Check package and publish a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=MahjongCopilot-windows-x64.zip
+          sha256sum --check "$file.sha256"
+          [[ "v$(unzip -p "$file" version | tr -d '\r\n')" == "$TAG" ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$TAG" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --latest --title "MahjongCopilot $TAG · Windows x64 Portable" \
+            --notes '下载 MahjongCopilot-windows-x64.zip，全部解压到独立的可写目录，双击 MahjongCopilot.exe。首次可从旧版复制自己的 models 和 settings.json。后续可通过「帮助 → 检查更新」升级。模型和个人配置不随包分发。'
