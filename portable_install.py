@@ -18,6 +18,7 @@ def _plain(path: Path):
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise ValueError(f"Unexpected link: {path}")
+    return info
 
 
 def _app_dir() -> Path:
@@ -38,7 +39,13 @@ def _validate(root: Path, payload: Path):
         raise ValueError("Unexpected update contents.")
     for name in APP_ITEMS:
         for path in (payload / name, root / name):
-            _plain(path)
+            try:
+                _plain(path)
+            except FileNotFoundError:
+                # The staged tree must be complete. An older live tree may need repair.
+                if path.parent == root and name not in (EXE, "version"):
+                    continue
+                raise
             if not (path.is_dir() if name in _DIRS else path.is_file()):
                 raise ValueError(f"Wrong file type: {path}")
 
@@ -106,7 +113,8 @@ def _apply(root: Path, payload: Path):
         shutil.copytree(payload, incoming, ignore=reject_links)
         backup.mkdir()
         for name in APP_ITEMS:
-            move(root / name, backup / name)
+            if (root / name).exists():
+                move(root / name, backup / name)
         for name in reversed(APP_ITEMS):
             move(incoming / name, root / name)
         _start(root)

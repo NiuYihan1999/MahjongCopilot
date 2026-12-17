@@ -10,7 +10,15 @@
 2. 从旧目录复制自己的 `models` 文件夹和 `settings.json` 到新 EXE 旁。同一台电脑可按需复制 `chrome_ext` 及兼容 Python 3.11 x64 的 `libriichi3p`。首次从原版迁移时，建议让新版自动创建浏览器配置目录，再登录游戏。请保留旧版以便回退。不要用旧版的 EXE、`version` 或 `_internal` 覆盖新包。
 3. 双击 `MahjongCopilot.exe`。使用本地模型时，请确认设置中的文件名与 `models` 中的文件一致。发行包包含程序运行环境和备用浏览器，模型权重、三麻扩展、在线账号及个人数据由使用者提供。
 
-**软件更新**　每次打开时会在后台检查本仓库的最新正式版，帮助图标会提示可用更新。可随时点 **帮助 → 检查更新**。点击 **下载更新** 后，程序在当前目录的 `.updates` 暂存文件，检查 GitHub 返回的大小和 SHA-256、压缩包路径及版本。结束对局后点击 **更新并重启** 并确认。下载过程中请保持程序开启，更新前预留压缩包和两份解压文件所需的空间。
+### 从 v0.7.0、v0.7.1 或 v0.7.2 升级
+
+这三版的内置更新器只会下载完整包。想节省流量，请在 [v0.7.3 发布页](https://github.com/NiuYihan1999/MahjongCopilot/releases/tag/v0.7.3) 找到与当前版本匹配的 `MahjongCopilot-patch-from-v当前版本.zip`。例如原来是 v0.7.2，就选 `MahjongCopilot-patch-from-v0.7.2.zip`。关闭程序及其游戏浏览器，备份原目录，将补丁内容直接解压到原 EXE 所在目录并覆盖，再双击原位置的 EXE。补丁只适用于对应版本的完整便携目录。没有匹配的补丁、原程序文件有缺失或已自行修改时，请使用完整包。
+
+### 从 v0.7.3 开始在软件内增量更新
+
+1. 打开软件后自动检查，也可点 **帮助 → 检查更新**。发现新版时，程序先读取发布页的文件清单，在本地比对程序文件的大小和 SHA-256。窗口会显示预计下载量、更新文件数和本地复用文件数。个人模型、游戏登录数据和设置不参与比对。
+2. 点击 **下载增量更新**。程序只请求新版 ZIP 中新增、缺失或内容不同的文件所占的压缩数据，跨版本升级也可用。服务器或代理不支持分段请求时，更新会停止并提示，不会自动改下整包。如果某次发布未提供清单，窗口会明确标出 **下载完整包**。
+3. 保持程序开启。文件会在同目录的 `.updates` 内组装成完整的新版本，并逐一校验。虽然只下载变化的文件，仍需预留约两份完整程序解压后的磁盘空间。结束对局后点击 **更新并重启** 并确认。
 
 程序只替换 `MahjongCopilot.exe`、`_internal`、`resources`、`liqi_proto`、`proxinject`、`LICENSE`、`version`。文件被占用等错误会触发回滚。若遇到断电或提示恢复未完成，请保留 `.updates` 下的备份，可以另解压一份发布包，再复制个人数据。便携版不会注册为已安装程序，也不会修改系统证书库。要移动程序，请完全退出后移动整个文件夹。跨 Windows 用户或设备时可能需要重新登录。
 
@@ -43,7 +51,7 @@
 
 在本仓库的 `main` 分支将 `version` 提升到新的 `x.y.z` 版本并提交，即可触发 [Windows portable release](https://github.com/NiuYihan1999/MahjongCopilot/actions/workflows/windows-release.yml)。也可在 Actions 中手动运行。工作流会执行单元测试、Windows 更新重启测试、EXE 启动自检和 ZIP 校验，通过后发布 `vX.Y.Z`。本分支只从自己的正式发布页更新，原作者的新版本不会自动合并或发布。旧版设置中的 `update_url` 不再生效。
 
-在 Windows 端自行打包时，用 Python 3.11 x64 虚拟环境安装依赖，运行 `python scripts/build_portable.py`，在 `dist` 取得 ZIP 和校验文件。单元测试可用 `python -m unittest discover -s tests -v` 运行，不需要登录雀魂。
+在 Windows 端自行打包时，用 Python 3.11 x64 虚拟环境安装依赖，运行 `python scripts/build_portable.py`，在 `dist` 取得 ZIP、SHA-256 校验文件和 `MahjongCopilot-windows-x64.manifest.json`。清单记录各文件的路径、大小、SHA-256、ZIP 数据偏移、压缩长度和压缩方法，并绑定完整包的版本、长度和摘要。不要在生成清单后重新压缩 ZIP。发布后工作流会用上一版的副本实测增量下载，并再次比对更新结果。单元测试可用 `python -m unittest discover -s tests -v` 运行，不需要登录雀魂。
 
 旧代理模式的下载优化参考了 [MahjongCopilot-Edge](https://github.com/atlantisgq/MahjongCopilot-Edge) 和 [MahjongCopilotPlus](https://github.com/btlstar/MahjongCopilotPlus)。
 

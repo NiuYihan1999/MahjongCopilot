@@ -13,6 +13,8 @@ REPO = "NiuYihan1999/MahjongCopilot"
 RELEASES = f"https://github.com/{REPO}/releases"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 ARCHIVE = "MahjongCopilot-windows-x64.zip"
+MANIFEST = "MahjongCopilot-windows-x64.manifest.json"
+MAX_MANIFEST = 16 * 1024**2
 MAX_BYTES = 2 * 1024**3
 MAX_UNPACKED = 4 * 1024**3
 
@@ -24,36 +26,52 @@ def version_tuple(value: str):
 
 
 @dataclass(frozen=True)
-class Release:
-    version: str
+class Asset:
     url: str
     size: int
     checksum: str
 
 
-def parse_release(data: dict) -> Release:
-    """Never take the owner, repository, or file to run from local settings."""
-    tag = data["tag_name"]
-    if not tag.startswith("v") or data.get("draft", True) or data.get("prerelease", True):
-        raise ValueError("Not a published stable release.")
-    version_tuple(tag[1:])
-    matches = [asset for asset in data["assets"] if asset.get("name") == ARCHIVE]
+@dataclass(frozen=True)
+class Release:
+    version: str
+    url: str
+    size: int
+    checksum: str
+    manifest: Asset | None = None
+
+
+def _asset(data, name, limit):
+    matches = [asset for asset in data["assets"] if asset.get("name") == name]
     if len(matches) != 1:
-        raise ValueError("Missing Windows portable package.")
+        raise ValueError("Missing or duplicate release asset.")
     asset = matches[0]
-    url = f"{RELEASES}/download/{tag}/{ARCHIVE}"
+    url = f"{RELEASES}/download/{data['tag_name']}/{name}"
     if asset["browser_download_url"] != url or asset.get("state") != "uploaded":
         raise ValueError("Unexpected release asset.")
     size = asset["size"]
-    if type(size) is not int or not 0 < size <= MAX_BYTES:
+    if type(size) is not int or not 0 < size <= limit:
         raise ValueError("Invalid package size.")
     digest = asset.get("digest") or ""
     if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
         raise ValueError("Missing GitHub SHA-256 digest.")
-    return Release(tag[1:], url, size, digest[7:].lower())
+    return Asset(url, size, digest[7:].lower())
 
 
-def save_verified(chunks, target: Path, release: Release, progress):
+def parse_release(data: dict) -> Release:
+    """Bind both downloads to one stable release of this fork."""
+    tag = data["tag_name"]
+    if not tag.startswith("v") or data.get("draft", True) or data.get("prerelease", True):
+        raise ValueError("Not a published stable release.")
+    version_tuple(tag[1:])
+    archive = _asset(data, ARCHIVE, MAX_BYTES)
+    manifest = None
+    if any(asset.get("name") == MANIFEST for asset in data["assets"]):
+        manifest = _asset(data, MANIFEST, MAX_MANIFEST)
+    return Release(tag[1:], archive.url, archive.size, archive.checksum, manifest)
+
+
+def save_verified(chunks, target: Path, release: Release | Asset, progress):
     downloaded = 0
     digest = hashlib.sha256()
     with target.open("xb") as dest:

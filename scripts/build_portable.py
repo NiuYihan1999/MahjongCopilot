@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from portable_install import APP_ITEMS, EXE
-from release_package import ARCHIVE, MAX_BYTES, extract_verified
+from release_package import ARCHIVE, MANIFEST, MAX_BYTES, extract_verified
 
 # Never copy a working tree wholesale. In particular, profiles, model weights,
 # proxy keys, settings, logs, and local browser extensions must stay local.
@@ -112,12 +112,16 @@ def test_and_archive(app, stage):
 
     with archive.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    from build_manifest import build_manifest, verify_manifest
+    data = build_manifest(archive, version, digest)
+    verify_manifest(archive, version, digest, stage / "verified", data)
     checksum = stage / (ARCHIVE + ".sha256")
     checksum.write_text(f"{digest}  {ARCHIVE}\n", encoding="ascii", newline="\n")
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
     archive.replace(dist / ARCHIVE)
     checksum.replace(dist / checksum.name)
+    (dist / MANIFEST).write_bytes(data)
     print(f"Verified {dist / ARCHIVE}  SHA-256 {digest}")
 
 

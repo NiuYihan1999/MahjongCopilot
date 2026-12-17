@@ -9,6 +9,29 @@ from release_package import RELEASES, REPO
 from updater import Updater, UpdateStatus
 
 
+def _size(n):
+    if n < 1000:
+        return f"{n} B"
+    if n < 1_000_000:
+        return f"{n / 1000:.1f} KB"
+    return f"{n / 1e6:.1f} MB"
+
+
+def _update_offer(up, zh):
+    """The displayed transfer is the remaining network cost after the scan."""
+    if up.plan is None:
+        return ("下载完整包" if zh else "Download full ZIP",
+                f"v{up.web_version}  ·  " + ("完整包" if zh else "Full ZIP") + f"  {_size(up.release.size)}")
+    plan = up.plan
+    remaining, full = _size(plan.download_size), _size(up.release.size)
+    changed, reuse = len(plan.changed), len(plan.reuse)
+    if zh:
+        return ("下载增量更新", f"v{up.web_version}  ·  需下载 {remaining}  ·  完整包 {full}\n"
+                f"更新 {changed} 个文件，复用本地 {reuse} 个文件")
+    return ("Download changes", f"v{up.web_version}  ·  Download {remaining}  ·  Full ZIP {full}\n"
+            f"{changed} files to update, {reuse} reused locally")
+
+
 class HelpWindow(tk.Toplevel):
     def __init__(self, parent, st: Settings, updater: Updater):
         super().__init__(parent)
@@ -55,6 +78,7 @@ class HelpWindow(tk.Toplevel):
 
     def _refresh_ui(self):
         lan = self.st.lan()
+        zh = self.st.language == "ZHS"
         up = self.updater
         status = up.update_status
         if status != self._last_status:
@@ -68,10 +92,12 @@ class HelpWindow(tk.Toplevel):
                 info = lan.NO_UPDATE_FOUND + (f"  ·  v{up.web_version}" if up.web_version else "")
                 action = up.check_update
             elif status == UpdateStatus.NEW_VERSION:
-                info = f"{lan.UPDATE_AVAILABLE}  v{up.web_version}  ·  {up.release.size / 1e6:.1f} MB"
-                text, action = lan.DOWNLOAD_UPDATE, up.prepare_update
+                text, info = _update_offer(up, zh)
+                action = up.prepare_update
             elif status == UpdateStatus.UNZIPPING:
                 info = lan.UNZIPPING
+                if up.plan is not None:
+                    info = "正在复用本地文件并校验更新…" if zh else "Reusing and checking local files…"
             elif status == UpdateStatus.PREPARED:
                 info = lan.UPDATE_PREPARED
                 text, action = lan.START_UPDATE, self._start_update
@@ -82,6 +108,8 @@ class HelpWindow(tk.Toplevel):
             self.update_str_var.set(info)
             self.update_button.configure(text=text, state=tk.NORMAL if action else tk.DISABLED,
                                          command=action or (lambda: None))
-        if status == UpdateStatus.DOWNLOADING:
+        if status == UpdateStatus.SCANNING:
+            self.update_str_var.set(up.dl_progress)
+        elif status == UpdateStatus.DOWNLOADING:
             self.update_str_var.set(f"{lan.DOWNLOADING}  {up.dl_progress}")
         self.after(150, self._refresh_ui)
