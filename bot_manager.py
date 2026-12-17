@@ -51,7 +51,7 @@ class BotManager:
         self.browser = GameBrowser(
             self.st.browser_width, self.st.browser_height,
             portable_browser=self.portable_browser,
-            prefer_edge=self.st.prefer_edge,
+            prefer_edge=self.st.prefer_edge, maximized=self.st.browser_maximized,
             direct_assets=self.st.direct_assets,
             download_diagnostics=self.st.download_diagnostics,
         )
@@ -146,10 +146,11 @@ class BotManager:
                 LOGGER.warning("Game proxy is not ready. Retry after startup.")
                 return
         self.browser.prefer_edge = self.st.prefer_edge
+        self.browser.maximized = self.st.browser_maximized
         self.browser.start(ms_url, proxy, self.st.browser_width, self.st.browser_height, self.st.enable_chrome_ext)
     
     def is_browser_zoom_off(self):
-        """ check browser zoom level, return true if zoomlevel is not 1"""
+        """Detect pinch zoom independently of the monitor’s DPI scaling."""
         if self.browser and self.browser.is_page_normal():
             zoom = self.browser.zoomlevel_check
             if zoom is not None:

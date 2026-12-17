@@ -26,6 +26,9 @@ class PortSettingsTest(unittest.TestCase):
 
     def open_dialog(self, **settings):
         self.path.write_text(json.dumps(settings), encoding="utf-8")
+        return self.load_dialog()
+
+    def load_dialog(self):
         win = Mock(st=Settings(str(self.path)), mitm_proxinject_updated=False, exit_save=False)
 
         def entry(parent, textvariable, state="normal", **kwargs):
@@ -43,6 +46,51 @@ class PortSettingsTest(unittest.TestCase):
             if "command" in call.kwargs
         )
         return win
+
+    def test_new_settings_start_maximized(self):
+        win = self.load_dialog()
+        self.assertIs(win.st.browser_maximized, True)
+        self.assertEqual(win.client_size_var.get(), win.st.lan().MAXIMIZED)
+        self.assertIs(json.loads(self.path.read_text(encoding="utf-8"))["browser_maximized"], True)
+
+    def test_upgrade_preserves_saved_size_when_maximized(self):
+        win = self.open_dialog(browser_width=1366, browser_height=768, mitm_port=12000)
+        self.assertIs(win.st.browser_maximized, True)
+        self.assertEqual(win.client_size_var.get(), win.st.lan().MAXIMIZED)
+        gui.SettingsWindow._on_save(win)
+        self.assertTrue(win.exit_save)
+        saved = Settings(str(self.path))
+        self.assertIs(saved.browser_maximized, True)
+        self.assertEqual((saved.browser_width, saved.browser_height), (1366, 768))
+        self.assertEqual(saved.mitm_port, 12000)
+
+    def test_start_window_choices_round_trip(self):
+        for language, label, maximized in (("EN", "Start window", "Maximized"), ("ZHS", "启动窗口", "自动最大化")):
+            with self.subTest(language=language):
+                win = self.open_dialog(language=language, mitm_port=12000)
+                self.assertIn(label, [call.kwargs["text"] for call in self.ttk.Label.call_args_list])
+                choices = next(call.kwargs["values"] for call in self.ttk.Combobox.call_args_list
+                               if call.kwargs["textvariable"] is win.client_size_var)
+                self.assertEqual(choices, [maximized, "960 x 540", "1280 x 720", "1600 x 900",
+                                           "1920 x 1080", "2560 x 1440", "3840 x 2160"])
+                self.assertEqual(win.client_size_var.get(), maximized)
+                win.client_size_var.set("1600 x 900")
+                gui.SettingsWindow._on_save(win)
+                self.assertTrue(win.exit_save)
+
+                win = self.load_dialog()
+                self.assertIs(win.st.browser_maximized, False)
+                self.assertEqual(win.client_size_var.get(), "1600 x 900")
+                win.client_size_var.set(maximized)
+                gui.SettingsWindow._on_save(win)
+                self.assertTrue(win.exit_save)
+
+                win = self.load_dialog()
+                self.assertIs(win.st.browser_maximized, True)
+                self.assertEqual(win.client_size_var.get(), maximized)
+                self.assertEqual((win.st.browser_width, win.st.browser_height), (1600, 900))
+                self.assertEqual(win.st.mitm_port, 12000)
+                self.messages.showinfo.assert_not_called()
 
     def test_port_stays_editable_across_mode_changes(self):
         win = self.open_dialog()

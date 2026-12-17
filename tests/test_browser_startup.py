@@ -25,6 +25,7 @@ class BrowserStartupTest(unittest.TestCase):
         self.enterContext(patch("game.browser.sys", SimpleNamespace(platform="win32")))
         self.driver = self.enterContext(patch("game.browser.sync_playwright"))
         self.browser = GameBrowser(1920, 1080, portable_browser=True)
+        self.enterContext(patch("game.browser.initial_window", return_value="maximized"))
         self.run_page = self.enterContext(patch.object(self.browser, "_run_page"))
         self.launch = self.driver.return_value.__enter__.return_value.chromium.launch_persistent_context
 
@@ -47,7 +48,8 @@ class BrowserStartupTest(unittest.TestCase):
         self.assertEqual(original["user_data_dir"], folder)
         self.assertEqual(fallback["user_data_dir"], self.root / "browser_data_recovery")
         self.assertEqual(fallback["proxy"], original["proxy"])
-        self.assertEqual(fallback["args"], [])
+        self.assertEqual(fallback["args"], ["--start-maximized"])
+        self.assertTrue(fallback["no_viewport"])
         self.assertTrue(fallback["chromium_sandbox"])
         self.assertFalse(fallback.get("ignore_https_errors"))
         self.run_page.assert_called_once()

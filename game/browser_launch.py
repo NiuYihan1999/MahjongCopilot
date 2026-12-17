@@ -23,7 +23,7 @@ def candidates(use_edge, extensions):
     if use_edge and not extensions:
         yield Launch("Edge", Folder.EDGE_DATA)
     yield Launch("Chrome", Folder.BROWSER_DATA, extensions)
-    # Keep a separate persistent profile without extensions or custom flags.
+    # Keep a separate persistent profile without extensions or cache tuning.
     yield Launch("Chrome", Folder.RECOVERY_DATA, recovery=True)
 
 

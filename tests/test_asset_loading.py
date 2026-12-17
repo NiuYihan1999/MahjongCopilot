@@ -25,6 +25,7 @@ class AssetLoadingTest(unittest.TestCase):
         self.enterContext(patch("common.utils.sub_folder", side_effect=lambda name: self.root / name))
         self.enterContext(patch("game.browser.sys", SimpleNamespace(platform="win32")))
         self.launcher = Mock()
+        self.enterContext(patch("game.browser.initial_window", return_value="maximized"))
 
     def test_upgrade_and_opt_out(self):
         path = self.root / "settings.json"
@@ -46,7 +47,9 @@ class AssetLoadingTest(unittest.TestCase):
         config = self.launcher.launch_persistent_context.call_args.kwargs
         self.assertEqual(config["channel"], "msedge")
         self.assertEqual(config["user_data_dir"], self.root / Folder.EDGE_DATA)
-        self.assertEqual(config["viewport"], {"width": 1280, "height": 720})
+        self.assertTrue(config["no_viewport"])
+        self.assertNotIn("viewport", config)
+        self.assertIn("--start-maximized", config["args"])
         self.assertEqual(config["proxy"]["server"], LOCAL)
         self.assertEqual(config["proxy"]["bypass"].split(","), list(ASSET_HOSTS))
         self.assertTrue(config["chromium_sandbox"])

@@ -20,6 +20,7 @@ class Settings:
         self.portable_browser:bool = self._get_value("portable_browser", True, self.valid_bool)
         self.auto_launch_browser:bool = self._get_value("auto_launch_browser", False, self.valid_bool)
         self.gui_set_dpi:bool = self._get_value("gui_set_dpi", True, self.valid_bool)
+        self.browser_maximized:bool = self._get_value("browser_maximized", True, self.valid_bool)
         self.browser_width:int = self._get_value("browser_width", 1280, lambda x: 0 < x < 19999)
         self.browser_height:int = self._get_value("browser_height", 720, lambda x: 0 < x < 19999)
         self.ms_url:str = self._get_value("ms_url", "https://game.maj-soul.com/1/",self.valid_url)

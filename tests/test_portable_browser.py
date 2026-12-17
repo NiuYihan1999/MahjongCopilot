@@ -28,6 +28,7 @@ class Emitter:
 
 class PageEventsTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("game.browser.initial_window", return_value="maximized"))
         self.messages = queue.SimpleQueue()
         self.page = Emitter(PAGE)
         attach_game_events(self.page, self.messages)
@@ -131,7 +132,7 @@ class ManagerRoutingTest(unittest.TestCase):
         self.settings = SimpleNamespace(
             portable_browser=True, upstream_proxy="", mitm_passthrough_cdn=True, stream_http=True,
             enable_proxinject=True, inject_process_name="test", mitm_port=10999, prefer_edge=True,
-            browser_width=960, browser_height=540, direct_assets=True, download_diagnostics=False,
+            browser_width=960, browser_height=540, browser_maximized=True, direct_assets=True, download_diagnostics=False,
             auto_launch_browser=True, ms_url=PAGE, enable_chrome_ext=False,
         )
 

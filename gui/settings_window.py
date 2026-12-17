@@ -56,11 +56,12 @@ class SettingsWindow(tk.Toplevel):
             text=self.st.lan().AUTO_LAUNCH_BROWSER, width=std_wid)
         auto_launch_entry.grid(row=cur_row, column=1, **args_entry)
 
-        # Select client size
-        _label = ttk.Label(main_frame, text=self.st.lan().CLIENT_SIZE)
+        # Initial browser window state
+        _label = ttk.Label(main_frame, text=self.st.lan().START_WINDOW)
         _label.grid(row=cur_row, column=2, **args_label)
-        options = ["960 x 540", "1280 x 720", "1600 x 900", "1920 x 1080", "2560 x 1440", "3840 x 2160"]
-        setting_size = f"{self.st.browser_width} x {self.st.browser_height}"
+        maximized = self.st.lan().MAXIMIZED
+        options = [maximized, "960 x 540", "1280 x 720", "1600 x 900", "1920 x 1080", "2560 x 1440", "3840 x 2160"]
+        setting_size = maximized if self.st.browser_maximized else f"{self.st.browser_width} x {self.st.browser_height}"
         self.client_size_var = tk.StringVar(value=setting_size)
         select_menu = ttk.Combobox(main_frame, textvariable=self.client_size_var, values=options, state="readonly", width=std_wid)
         select_menu.grid(row=cur_row, column=3, **args_entry)
@@ -283,9 +284,10 @@ class SettingsWindow(tk.Toplevel):
     def _on_save(self):
         # Get values from entry fields, validate, and save them        
         # === Process and validate new values ===
-        size_list = self.client_size_var.get().split(' x ')
-        width_new = int(size_list[0])
-        height_new = int(size_list[1])
+        window_size = self.client_size_var.get()
+        maximized = window_size == self.st.lan().MAXIMIZED
+        if not maximized:
+            width_new, height_new = map(int, window_size.split(' x '))
         # url
         ms_url_new = self.ms_url_var.get()
         
@@ -352,8 +354,10 @@ class SettingsWindow(tk.Toplevel):
         
         # === save new values to setting ===        
         self.st.auto_launch_browser = self.auto_launch_var.get()
-        self.st.browser_width = width_new
-        self.st.browser_height = height_new
+        self.st.browser_maximized = maximized
+        if not maximized:
+            self.st.browser_width = width_new
+            self.st.browser_height = height_new
         self.st.ms_url = ms_url_new
         self.st.enable_chrome_ext = self.enable_extension_var.get()
         for name, variable in self.download_vars.items():

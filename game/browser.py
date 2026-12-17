@@ -16,6 +16,7 @@ from common.log_helper import LOGGER
 from game.browser_events import attach_game_events
 from game.browser_launch import Launch, candidates, failure_detail
 from game.download_diagnostics import attach_download_diagnostics
+from game.window_layout import GameArea, initial_window
 
 # Cache limits in bytes. Use independent profiles to avoid migrating an older
 # Chromium profile or touching the user's personal Edge data.
@@ -26,9 +27,10 @@ class GameBrowser:
     """ Wrapper for Playwright browser controlling maj-soul operations
     Browser runs in a thread, and actions are queued to be processed by the thread"""
 
-    def __init__(self, width:int, height:int, *, prefer_edge=True,
+    def __init__(self, width:int, height:int, *, prefer_edge=True, maximized=True,
                  direct_assets=False, download_diagnostics=True, portable_browser=False):
-        """ Set browser with viewport size (width, height)"""
+        """Use the selected dimensions as layout coordinates, never as a fixed viewport."""
+        self.maximized = maximized
         self.prefer_edge = prefer_edge
         self._messages = queue.SimpleQueue() if portable_browser else None
         self.direct_assets = direct_assets and not portable_browser
@@ -53,6 +55,7 @@ class GameBrowser:
         self._page_title:str = None
         self._last_update_time:float = 0
         self.zoomlevel_check:float = None
+        self.window_state = None
 
         # overlay info
         self._canvas_id = None              # for overlay
@@ -67,7 +70,7 @@ class GameBrowser:
         params:
             url(str): url of the page to open upon browser launch
             proxy(str): proxy server to use. e.g. http://1.2.3.4:555"
-            width, height: viewport width and height
+            width, height: initial window dimensions when not maximized
             enable_ext: True to enable chrome extensions
         """
         # using thread here to avoid playwright sync api not usable in async context (textual) issue
@@ -105,6 +108,7 @@ class GameBrowser:
         if proxy_config and self.direct_assets:
             proxy_config["bypass"] = ",".join(utils.ASSET_HOSTS)
         args = [] if attempt.recovery else ["--noerrdialogs", *_CACHE_ARGS]
+        args.append("--start-maximized" if self.maximized else f"--window-size={self.width},{self.height}")
         if attempt.extensions:
             paths = ",".join(attempt.extensions)
             args.extend(["--disable-extensions-except=" + paths, "--load-extension=" + paths])
@@ -112,7 +116,7 @@ class GameBrowser:
         return chromium.launch_persistent_context(
             user_data_dir=self._profile(attempt.folder),
             headless=False,
-            viewport={"width": self.width, "height": self.height},
+            no_viewport=True,
             proxy=proxy_config,
             chromium_sandbox=True,
             args=args,
@@ -136,9 +140,9 @@ class GameBrowser:
         """Use a fresh driver for each launch. Never replay an active session."""
         self.launch_error = None
         try:
-            LOGGER.info("Browser viewport=%dx%d prefer_edge=%s extensions_enabled=%s "
+            LOGGER.info("Browser native viewport, maximized=%s reference=%dx%d prefer_edge=%s extensions_enabled=%s "
                         "portable=%s proxy=%s diagnostics=%s",
-                        self.width, self.height, self.prefer_edge, enable_chrome_ext,
+                        self.maximized, self.width, self.height, self.prefer_edge, enable_chrome_ext,
                         self._messages is not None, bool(proxy), self.download_diagnostics)
             failures = []
             for attempt in self._launch_plan(enable_chrome_ext):
@@ -163,13 +167,15 @@ class GameBrowser:
                             self.page = self.context.new_page()
                         # A window may appear and exit before its first page is usable.
                         self.page.evaluate("() => document.readyState")
+                        self.window_state = initial_window(self.page, self.maximized, self.width, self.height)
                         if self._stop_event.is_set():
                             return
                         if self._messages is not None:
                             attach_game_events(self.page, self._messages)
                         if self.download_diagnostics:
                             attach_download_diagnostics(self.page, LOGGER)
-                        LOGGER.info("Browser ready engine=%s profile=%s", attempt.engine, attempt.folder)
+                        LOGGER.info("Browser ready engine=%s profile=%s window=%s", attempt.engine,
+                                    attempt.folder, self.window_state)
                         stage = "running"
                         self._run_page(url)
                         LOGGER.info("Browser window closed engine=%s", attempt.engine)
@@ -214,7 +220,8 @@ class GameBrowser:
             self.fps_counter.frame()
             if time.time() - self._last_update_time > 1:
                 self._page_title = self.page.title()
-                self.zoomlevel_check = self.page.evaluate("() => window.devicePixelRatio")
+                # OS display scaling is not browser zoom. CSS coordinates are DPI-independent.
+                self.zoomlevel_check = self.page.evaluate("() => window.visualViewport?.scale ?? 1")
                 self._last_update_time = time.time()
 
             try:
@@ -364,8 +371,11 @@ class GameBrowser:
 
     def _action_mouse_move(self, x:int, y:int, steps:int, finish_event:threading.Event):
         """ move mouse to (x,y) with steps, and set finish_event when done"""
-        self.page.mouse.move(x=x, y=y, steps=steps)
-        finish_event.set()
+        try:
+            px, py = GameArea.measure(self.page).point(x, y, self.width)
+            self.page.mouse.move(x=px, y=py, steps=steps)
+        finally:
+            finish_event.set()
 
     def _action_mouse_click(self, delay:float, finish_event:threading.Event):
         """ mouse click on page at (x,y)"""
@@ -408,8 +418,12 @@ class GameBrowser:
             
             // Set styles to ensure the canvas is on top
             canvas.style.position = 'fixed'; // Use 'fixed' or 'absolute' positioning
-            canvas.style.left = '0'; // Position at the top-left corner of the viewport
-            canvas.style.top = '0';
+            // Let the browser reposition the overlay immediately on every resize.
+            canvas.style.left = '50%';
+            canvas.style.top = '50%';
+            canvas.style.transform = 'translate(-50%, -50%)';
+            canvas.style.width = 'min(100vw, calc(100vh * 16 / 9))';
+            canvas.style.height = 'min(100vh, 56.25vw)';
             canvas.style.zIndex = '9999999'; // High z-index to ensure it is on top
             canvas.style.pointerEvents = 'none'; // Make the canvas click-through
             document.body.appendChild(canvas);            
@@ -585,7 +599,8 @@ class GameBrowser:
             res_queue: queue for saving the image buff data"""
         if self.is_page_normal():
             try:
-                ss_bytes:BytesIO = self.page.screenshot(timeout=time_ms)
+                ss_bytes = self.page.screenshot(timeout=time_ms, scale="css",
+                                                clip=GameArea.measure(self.page).clip())
                 res_queue.put(ss_bytes)
             except Exception as e:
                 LOGGER.error("Error taking screenshot: %s", e, exc_info=True)

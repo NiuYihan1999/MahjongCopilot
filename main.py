@@ -82,10 +82,21 @@ def _test_browser_profiles(root):
                 raise PermissionError("test unavailable profile")
             return Path(temp_root) / folder
 
+        def _run_page(self, url):
+            # Check the page on the browser's own Playwright thread.
+            if self.page.viewport_size is not None:
+                raise RuntimeError("Unexpected fixed viewport")
+            self.visible_size = self.page.evaluate("() => [innerWidth, innerHeight]")
+            if min(self.visible_size) <= 0:
+                raise RuntimeError("Empty native browser viewport")
+            super()._run_page(url)
+
     with TemporaryDirectory(dir=root / "temp", ignore_cleanup_errors=True) as temp_root:
         results = []
-        for scenario in ("preferred", "bundled", "recovery"):
-            browser = TestBrowser(1920, 1080, portable_browser=True,
+        for scenario in ("preferred", "bundled", "recovery", "windowed"):
+            maximize = scenario != "windowed"
+            width, height = (1920, 1080) if maximize else (960, 540)
+            browser = TestBrowser(width, height, portable_browser=True, maximized=maximize,
                                   prefer_edge=(scenario == "preferred"))
             browser.start("data:text/html,<title>Portable</title>")
             try:
@@ -100,7 +111,11 @@ def _test_browser_profiles(root):
                     raise RuntimeError("Failed to start the primary packaged browser")
                 if scenario == "recovery" and browser.active_engine != "Chrome Test*":
                     raise RuntimeError("Did not recover from a profile error")
-                results.append(f"{scenario}={browser.active_engine}")
+                expected = "maximized" if maximize else "normal"
+                if sys.platform == "win32" and browser.window_state != expected:
+                    raise RuntimeError(f"{scenario}: expected {expected}, got {browser.window_state}")
+                w, h = browser.visible_size
+                results.append(f"{scenario}={browser.active_engine}/{browser.window_state}/{w}x{h}")
             finally:
                 browser.stop(join_thread=True)
         (root / "self-test-browser.log").write_text(", ".join(results), encoding="utf-8")
